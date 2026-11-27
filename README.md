@@ -2,7 +2,15 @@
 
 `dsh-webscope` adds `webscope_fetch` to DeepSeek Harness. Give it a public HTTP(S) URL and it returns the main content as Markdown, with the final URL and HTTP status. Use DSH’s built-in `web_search` to find URLs.
 
-The bundle ships Firecrawl Local for Windows x64 and requires DSH 0.2.2-rc.5 or a later compatible 0.2.x release. Fetches run directly on the DSH host with Firecrawl Cloud fallback disabled. Firecrawl checks the initial target, DNS answers and redirects for private addresses. Webscope fetches the server response without running JavaScript, so pages that render in a browser may have incomplete results. The Markdown body is capped at 60,000 UTF-16 code units.
+The bundle ships Firecrawl Local for Windows x64 and requires DSH 0.2.2-rc.5 or a later compatible 0.2.x release. Fetches run on the DSH host with Firecrawl Cloud fallback disabled and are limited to public HTTP(S) pages. The Markdown body is capped at 60,000 UTF-16 code units.
+
+## Webscope settings
+
+Open Webscope in DSH’s plugin manager. **Disable built-in web_fetch** is on by default. Turn it off and save to allow DSH’s built-in fetch tool wherever it is available.
+
+**Auto** starts with a direct fetch and can use Chromium on pages that need it. **Always use browser** requires local browser rendering for each fetch. **Never use browser** only fetches the server response.
+
+Leave the browser executable path blank to let Firecrawl find an installed Chromium browser. To choose a browser, enter its absolute `.exe` path on the DSH host. The path is ignored in Never mode.
 
 ## Package a local build
 

@@ -16,7 +16,8 @@ const OUTPUT_SCHEMA = {
   },
 }
 
-export function registerWebscope(ctx, copy) {
+export function registerWebscope(ctx, config, copy) {
+  const current = key => typeof config[key]?.get === 'function' ? config[key].get() : config[key]
   if (process.platform !== 'win32' || process.arch !== 'x64' || !existsSync(EXECUTABLE)) {
     throw new Error('Webscope requires its bundled Firecrawl Local executable for Windows x64.')
   }
@@ -41,7 +42,10 @@ export function registerWebscope(ctx, copy) {
     },
     timeoutMs: 30_000,
     isConcurrencySafe: () => true,
-    execute: (args, exec) => scrapePage(ctx.subprocess, args?.url, [exec.signal, lifetime.signal]),
+    execute: (args, exec) => scrapePage(ctx.subprocess, args?.url, [exec.signal, lifetime.signal], {
+      browserMode: current('browserMode'),
+      browserPath: current('browserPath'),
+    }),
     presentCall: args => typeof args?.url === 'string'
       ? { card: 'generic', kind: 'fetch', title: args.url, rawInput: args.url }
       : undefined,

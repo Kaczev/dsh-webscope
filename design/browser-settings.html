@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Webscope 设置预览</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --dsw-alias-bg-base: #f5f6f7;
+      --dsw-alias-bg-layer-1: #ffffff;
+      --dsw-alias-bg-layer-2: #f0f1f2;
+      --dsw-alias-border-l1: #dadddf;
+      --dsw-alias-border-l2: #bcc2c8;
+      --dsw-alias-brand-primary: #267557;
+      --dsw-alias-label-primary: #202522;
+      --dsw-alias-label-secondary: #59625d;
+      --dsw-alias-state-success-primary: #267557;
+      --dsw-alias-state-error-primary: #b42318;
+      --dsw-radius-md: 8px;
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      color: var(--dsw-alias-label-primary);
+      background: var(--dsw-alias-bg-base);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --dsw-alias-bg-base: #191b1a;
+        --dsw-alias-bg-layer-1: #222624;
+        --dsw-alias-bg-layer-2: #2b302d;
+        --dsw-alias-border-l1: #3a413d;
+        --dsw-alias-border-l2: #515b55;
+        --dsw-alias-brand-primary: #70c49e;
+        --dsw-alias-label-primary: #edf2ee;
+        --dsw-alias-label-secondary: #b5c0b9;
+        --dsw-alias-state-success-primary: #70c49e;
+        --dsw-alias-state-error-primary: #ff8a80;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; background: var(--dsw-alias-bg-base); }
+    main { width: min(100% - 48px, 800px); margin: 40px auto; }
+    .context { margin: 0 0 24px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+    .context strong { color: var(--dsw-alias-label-primary); font-weight: 600; }
+    .settings { padding: 24px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); }
+    h1 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: 600; letter-spacing: -0.01em; }
+    .intro { max-width: 62ch; margin: 8px 0 24px; color: var(--dsw-alias-label-secondary); }
+    .field + .field { margin-top: 20px; }
+    label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
+    select, input {
+      display: block; width: 100%; min-height: 40px; border: 1px solid var(--dsw-alias-border-l2);
+      border-radius: var(--dsw-radius-md); padding: 8px 12px; background: var(--dsw-alias-bg-layer-1);
+      color: var(--dsw-alias-label-primary); font: inherit;
+    }
+    input::placeholder { color: var(--dsw-alias-label-secondary); opacity: .8; }
+    .switch-field { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
+    .switch-field label { margin-bottom: 0; cursor: pointer; }
+    .switch { appearance: none; position: relative; flex: none; width: 38px; min-height: 0; height: 22px; margin: 0; padding: 0; border-radius: 999px; border-color: var(--dsw-alias-label-secondary); cursor: pointer; }
+    .switch::before { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--dsw-alias-label-secondary); }
+    .switch:checked { background: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-primary); }
+    .switch:checked::before { left: 19px; background: var(--dsw-alias-bg-layer-1); }
+    @media (forced-colors: active) { .switch { appearance: auto; } .switch::before { content: none; } }
+    select:focus-visible, input:focus-visible, button:focus-visible {
+      outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px;
+    }
+    .hint { margin: 6px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
+    .hint.error { color: var(--dsw-alias-state-error-primary); }
+    .actions { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
+    button { min-height: 36px; border: 0; border-radius: var(--dsw-radius-md); padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; }
+    .save { background: var(--dsw-alias-brand-primary); color: #fff; font-weight: 600; }
+    @media (prefers-color-scheme: dark) { .save { color: #14221b; } }
+    .save:disabled { opacity: .45; cursor: default; }
+    .status { min-width: 0; margin: 0; color: var(--dsw-alias-state-success-primary); font-size: 12px; }
+    .prototype-note { margin: 16px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 12px; }
+    @media (max-width: 520px) {
+      main { width: min(100% - 32px, 800px); margin: 24px auto; }
+      .settings { padding: 20px 16px; }
+      .actions { align-items: flex-start; flex-direction: column; }
+      .status { min-height: 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="context"><strong>Webscope</strong> <span aria-hidden="true">/</span> 工具设置</p>
+    <section class="settings" aria-labelledby="title">
+      <h1 id="title">网页抓取</h1>
+      <p class="intro">设置 Firecrawl Local 如何使用本机的 Chromium 浏览器读取网页。</p>
+      <form id="browser-form" novalidate>
+        <div class="field">
+          <label for="browser-mode">浏览器模式</label>
+          <select id="browser-mode" name="browserMode" aria-describedby="mode-hint">
+            <option value="auto" selected>自动（推荐）</option>
+            <option value="always">始终使用浏览器</option>
+            <option value="never">从不使用浏览器</option>
+          </select>
+          <p class="hint" id="mode-hint">自动模式会先直接抓取；需要 JavaScript 时，再尝试启动浏览器。</p>
+        </div>
+        <div class="field">
+          <label for="browser-path">浏览器可执行文件路径</label>
+          <input id="browser-path" name="browserPath" type="text" inputmode="text" autocomplete="off" spellcheck="false"
+            placeholder="例如：C:\Program Files\Google\Chrome\Application\chrome.exe" aria-describedby="path-hint">
+          <p class="hint" id="path-hint">留空时由 Firecrawl Local 自动查找。仅支持 Chrome、Chromium 等 Chromium 系浏览器；不会自动下载浏览器。</p>
+        </div>
+        <div class="field switch-field">
+          <div>
+            <label for="original-fetch">禁用原版 web_fetch</label>
+            <p class="hint" id="original-fetch-hint">开启时，DSH 会隐藏原版工具并拦截调用。关闭并保存可恢复原版工具。</p>
+          </div>
+          <input id="original-fetch" name="disableOriginalFetch" class="switch" type="checkbox" role="switch"
+            aria-describedby="original-fetch-hint" checked>
+        </div>
+        <div class="actions">
+          <button class="save" id="save" type="submit" disabled>保存设置</button>
+          <p class="status" id="save-status" role="status" aria-live="polite">设置尚未更改</p>
+        </div>
+      </form>
+      <p class="prototype-note">交互预览 · 保存状态仅为演示，不会写入 DSH 配置。</p>
+    </section>
+  </main>
+  <script>
+    const form = document.querySelector('#browser-form');
+    const mode = document.querySelector('#browser-mode');
+    const path = document.querySelector('#browser-path');
+    const hint = document.querySelector('#mode-hint');
+    const save = document.querySelector('#save');
+    const status = document.querySelector('#save-status');
+    const disableOriginalFetch = document.querySelector('#original-fetch');
+    const initial = { mode: mode.value, path: path.value, disableOriginalFetch: disableOriginalFetch.checked };
+    const copy = {
+      auto: '自动模式会先直接抓取；需要 JavaScript 时，再尝试启动浏览器。',
+      always: '每次抓取都使用本机浏览器渲染页面。',
+      never: '只使用直接抓取，不启动浏览器渲染。',
+    };
+    function update() {
+      hint.textContent = copy[mode.value];
+      save.disabled = mode.value === initial.mode && path.value === initial.path && disableOriginalFetch.checked === initial.disableOriginalFetch;
+      status.textContent = save.disabled ? '设置尚未更改' : '有未保存的更改';
+    }
+    mode.addEventListener('change', update);
+    path.addEventListener('input', update);
+    disableOriginalFetch.addEventListener('change', update);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      initial.mode = mode.value;
+      initial.path = path.value;
+      initial.disableOriginalFetch = disableOriginalFetch.checked;
+      save.disabled = true;
+      status.textContent = '演示设置已保存';
+    });
+  </script>
+</body>
+</html>
