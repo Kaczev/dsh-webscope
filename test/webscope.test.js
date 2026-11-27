@@ -200,13 +200,13 @@ test('registers independent browsing tools and gates one shared Webscope prompt 
   const [tool, crawl, map] = definitions
   assert.deepEqual(map.parameters.required, ['url'])
   assert.deepEqual(Object.keys(map.parameters.properties), ['url', 'search'])
-  assert.deepEqual(Object.keys(crawl.parameters.properties), ['url', 'limit', 'cursor'])
+  assert.deepEqual(Object.keys(crawl.parameters.properties), ['url', 'limit', 'maxDepth', 'entireDomain', 'include', 'exclude', 'cursor'])
   assert.match(map.output.render({}, { urls: [publicUrl], truncated: true })[0].text, /https:\/\/example\.com\/[\s\S]*incomplete/)
   assert.match(crawl.output.render({}, { pages: [], errors: 1, robotsBlocked: 2, nextCursor: 'token' })[0].text,
     /nextCursor: token[\s\S]*Failed to read 1[\s\S]*Skipped 2/)
   assert.equal(tool.name, 'webscope_fetch')
   assert.deepEqual(tool.parameters.required, ['url'])
-  assert.deepEqual(Object.keys(tool.parameters.properties), ['url'])
+  assert.deepEqual(Object.keys(tool.parameters.properties), ['url', 'format', 'fullPage'])
   assert.equal(sections.length, 1)
   const [section] = sections
   assert.equal(section.name, 'tool:webscope')

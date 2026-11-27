@@ -32,6 +32,7 @@ test('fetches only requested batches, rotates isolated cursors and stops at 10 b
   assert.equal(first.pages.length, 5)
   await assert.rejects(run({ cursor: first.nextCursor }, 'other'), /Unknown or expired/)
   await assert.rejects(run({ cursor: first.nextCursor, limit: 15 }), /cursor alone/)
+  await assert.rejects(run({ cursor: first.nextCursor, include: ['.*'] }), /cursor alone/)
   const last = await run({ cursor: first.nextCursor })
   assert.deepEqual(last.pages.map(p => p.url), urls.slice(4, 9))
   assert.equal(last.nextCursor, null)
@@ -92,9 +93,31 @@ test('locks busy cursors and rolls back a cancelled continuation', async () => {
   assert.deepEqual((await run({ cursor })).pages.map(page => page.url), urls.slice(4, 9))
 })
 
+test('applies maxDepth, entireDomain, include and exclude on discovered paths', async () => {
+  const start = root + 'index.html'
+  const firstLevel = root + 'guide/one'
+  const secondLevel = root + 'guide/two'
+  const outside = 'https://example.com/blog/post'
+  const { run, calls } = fixture({ start, content: url => {
+    if (url === start) return { links: [firstLevel, outside] }
+    if (url === firstLevel) return { links: [secondLevel] }
+    return {}
+  } })
+  const result = await run({ url: start, limit: 10, maxDepth: 1, entireDomain: true, include: ['^/docs/guide/'], exclude: ['/two$'] })
+  assert.deepEqual(result.pages.map(page => page.url), [start, firstLevel])
+  assert.deepEqual(calls, [start, firstLevel])
+
+  const all = fixture({ start, content: url => url === start ? { links: [outside] } : {} })
+  const domain = await all.run({ url: start, entireDomain: true })
+  assert.deepEqual(domain.pages.map(page => page.url), [start, outside])
+})
+
 test('validates browser rendering, inputs, limits and pre-cancellation', async () => {
   const { run, calls } = fixture()
   for (const limit of [null, 0, '10', 101, 1.25]) await assert.rejects(run({ url: root, limit }), /limit/)
+  for (const maxDepth of [-1, 1.25, '1']) await assert.rejects(run({ url: root, maxDepth }), /maxDepth/)
+  await assert.rejects(run({ url: root, include: ['['] }), /regular expression/)
+  await assert.rejects(run({ url: root, exclude: 'x' }), /array/)
   await assert.rejects(run({ url: root }, ''), /session ID/)
   await assert.rejects(run({ url: 'file:///a' }), /HTTP/)
   await assert.rejects(run({ url: root }, 'one', [AbortSignal.abort(new Error('stop'))]), /stop/)
