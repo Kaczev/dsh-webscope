@@ -1,18 +1,15 @@
 import { existsSync } from 'node:fs'
 import { EXECUTABLE, scrapePage } from './firecrawl.js'
+import { createCrawler } from './crawl.js'
+import { mapSite } from './map.js'
 
-const TOOL_NAME = 'webscope_fetch'
-
-const OUTPUT_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
+const TOOL_NAMES = ['webscope_fetch', 'webscope_crawl', 'webscope_map']
+const PAGE_SCHEMA = {
+  type: 'object', additionalProperties: false,
   required: ['url', 'statusCode', 'markdown', 'truncated', 'incomplete'],
   properties: {
-    url: { type: 'string' },
-    statusCode: { type: 'integer' },
-    markdown: { type: 'string' },
-    truncated: { type: 'boolean' },
-    incomplete: { type: 'boolean' },
+    url: { type: 'string' }, statusCode: { type: 'integer' }, markdown: { type: 'string' },
+    truncated: { type: 'boolean' }, incomplete: { type: 'boolean' },
   },
 }
 
@@ -23,29 +20,26 @@ export function registerWebscope(ctx, config, copy) {
   }
 
   const lifetime = new AbortController()
-  ctx.effect(() => () => lifetime.abort(), 'Webscope fetch lifetime')
+  ctx.effect(() => () => lifetime.abort(), 'Webscope tool lifetime')
+  const signals = exec => [exec.signal, lifetime.signal]
+  const browser = () => ({ browserMode: current('browserMode'), browserPath: current('browserPath') })
+  const crawl = createCrawler()
 
-  // Both registries already bind their own registrations to the active Cordis fiber.
   ctx.tools.register({
-    name: TOOL_NAME,
+    name: 'webscope_fetch',
     description: copy.description,
     parameters: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['url'],
+      type: 'object', additionalProperties: false, required: ['url'],
       properties: { url: { type: 'string', description: copy.url } },
     },
     output: {
-      schema: OUTPUT_SCHEMA,
+      schema: PAGE_SCHEMA,
       render: (_args, result) => [{ type: 'text', text: renderPage(result) }],
       presentationMeta: (_args, { url, statusCode, truncated }) => ({ url, statusCode, truncated }),
     },
     timeoutMs: 30_000,
     isConcurrencySafe: () => true,
-    execute: (args, exec) => scrapePage(ctx.subprocess, args?.url, [exec.signal, lifetime.signal], {
-      browserMode: current('browserMode'),
-      browserPath: current('browserPath'),
-    }),
+    execute: (args, exec) => scrapePage(ctx.subprocess, args.url, signals(exec), browser()),
     presentCall: args => typeof args?.url === 'string'
       ? { card: 'generic', kind: 'fetch', title: args.url, rawInput: args.url }
       : undefined,
@@ -54,10 +48,66 @@ export function registerWebscope(ctx, config, copy) {
     },
   })
 
+  ctx.tools.register({
+    name: 'webscope_crawl',
+    description: 'Read pages under a starting URL as Markdown. Start with a URL or continue with the returned cursor.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        url: { type: 'string', description: 'Public HTTP(S) URL to start from.' },
+        limit: { type: 'integer', description: 'Maximum total pages to read across all batches. Defaults to 10.' },
+        cursor: { type: 'string', description: 'Cursor from the previous batch.' },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object', required: ['pages', 'errors', 'robotsBlocked', 'nextCursor'], additionalProperties: false,
+        properties: {
+          pages: { type: 'array', items: PAGE_SCHEMA }, errors: { type: 'integer' }, robotsBlocked: { type: 'integer' },
+          nextCursor: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+        },
+      },
+      render: (_args, { pages, errors, robotsBlocked, nextCursor }) => [{ type: 'text', text: [
+        `Read ${pages.length} page(s).`,
+        nextCursor ? `nextCursor: ${nextCursor}` : 'End of crawl.',
+        errors && `Failed to read ${errors} page(s).`,
+        robotsBlocked && `Skipped ${robotsBlocked} URL(s) under robots.txt.`,
+        ...pages.map(renderPage),
+      ].filter(Boolean).join('\n\n') }],
+    },
+    timeoutMs: 125_000,
+    execute: (args, exec) => crawl(ctx.subprocess, args, signals(exec), browser(), exec.agent?.session.id),
+  })
+
+  ctx.tools.register({
+    name: 'webscope_map',
+    description: 'Discover site URLs from sitemaps and the starting page.',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['url'],
+      properties: {
+        url: { type: 'string', description: 'Public HTTP(S) URL to start from.' },
+        search: { type: 'string', description: 'Text to match in discovered URLs.' },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object', required: ['urls', 'truncated'], additionalProperties: false,
+        properties: { urls: { type: 'array', items: { type: 'string' } }, truncated: { type: 'boolean' } },
+      },
+      render: (_args, { urls, truncated }) => [{ type: 'text', text: [
+        urls.length ? urls.join('\n') : 'No matching URLs discovered.',
+        truncated && 'Discovery or output limit reached. Results may be incomplete.',
+      ].filter(Boolean).join('\n\n') }],
+    },
+    timeoutMs: 65_000,
+    isConcurrencySafe: () => true,
+    execute: (args, exec) => mapSite(ctx.subprocess, args, signals(exec), browser()),
+  })
+
   ctx.systemPrompt.section({
-    name: `tool:${TOOL_NAME}`,
+    name: 'tool:webscope',
     order: ctx.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
-    text: ({ scope, toolSet }) => ctx.tools.get(TOOL_NAME, scope, toolSet) ? copy.prompt : '',
+    text: ({ scope, toolSet }) => TOOL_NAMES.some(name => ctx.tools.get(name, scope, toolSet)) ? copy.prompt : '',
   })
 }
 

@@ -1,7 +1,7 @@
 {
   "name": "dsh-webscope",
-  "version": "0.1.0",
-  "description": "Firecrawl Local page fetches for DeepSeek Harness",
+  "version": "0.2.0",
+  "description": "Read public pages, resume site crawls, and discover sitemap URLs in DeepSeek Harness",
   "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
@@ -25,8 +25,12 @@
     "vendor/firecrawl-local-win32-x64.exe",
     "vendor/firecrawl-local-win32-x64.json"
   ],
-  "os": ["win32"],
-  "cpu": ["x64"],
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
   "engines": {
     "dsh": ">=0.2.2-rc.5 <0.3.0"
   },
@@ -36,7 +40,8 @@
     "prepack": "node scripts/firecrawl.mjs verify"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "~3.19.0"
+    "@deepseek-ai/schemastery": "~3.19.0",
+    "robots-parser": "^3.1.2"
   },
   "dsh": {
     "bundle": {
@@ -45,7 +50,11 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-ui-plugin-manager"]
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
     }
   }
 }

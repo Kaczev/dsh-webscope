@@ -1,8 +1,20 @@
 # Webscope
 
-`dsh-webscope` adds `webscope_fetch` to DeepSeek Harness. Give it a public HTTP(S) URL and it returns the main content as Markdown, with the final URL and HTTP status. Use DSH’s built-in `web_search` to find URLs.
+Give Webscope a public HTTP(S) URL. Pick the tool by what you need back.
 
-The bundle ships Firecrawl Local for Windows x64 and requires DSH 0.2.2-rc.5 or a later compatible 0.2.x release. Fetches run on the DSH host with Firecrawl Cloud fallback disabled and are limited to public HTTP(S) pages. The Markdown body is capped at 60,000 UTF-16 code units.
+| Tool | Result |
+| --- | --- |
+| `webscope_fetch` | The page’s main content as Markdown, with its final URL and HTTP status. |
+| `webscope_crawl` | Markdown from pages under a starting URL, up to five per call. Start with `url` and an optional total `limit` (1–100, default 10). To continue, pass only `cursor`, using the previous batch’s `nextCursor`. |
+| `webscope_map` | URLs discovered in the starting page’s HTML and the site’s sitemaps. Pass `search` to filter URLs by a case-insensitive substring. Results stay on the final starting page’s origin. |
+
+A crawl keeps its queue in the current session and checks robots.txt. Stop after any batch or follow the cursor until it returns `null`. Idle cursors expire after 30 minutes. Reloading the plugin clears them.
+
+Map uses direct HTTP requests. It checks the public destination on each connection, including redirects and sitemap requests. Discovery reads up to 12 sitemaps and returns up to 500 URLs or 60,000 characters. A partial result is marked `truncated`.
+
+Use DSH’s built-in `web_search` for a web-wide query.
+
+The bundle ships Firecrawl Local for Windows x64 and requires DSH 0.2.2-rc.5 or a later compatible 0.2.x release. Fetches run on the DSH host with Firecrawl Cloud fallback disabled and are limited to public HTTP(S) pages. Webscope returns up to 60,000 UTF-16 code units of Markdown per page and 120,000 per crawl batch.
 
 ## Webscope settings
 

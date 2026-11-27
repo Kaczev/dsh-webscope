@@ -5,9 +5,11 @@
 - [src/index.js](src/index.js) declares the Host Config, service dependencies, and model-facing text.
 - [client.js](client.js) renders and saves Webscope settings in the bundle detail page.
 - [Settings preview](design/browser-settings.html) shows the configuration page and its save interaction.
-- [src/plugin.js](src/plugin.js) registers the tool and prompt section and formats results for DSH.
+- [src/plugin.js](src/plugin.js) registers fetch, crawl, map and their shared prompt, and formats results for DSH.
 - [src/original-fetch.js](src/original-fetch.js) applies and releases the built-in `web_fetch` restriction.
-- [src/firecrawl.js](src/firecrawl.js) validates URLs, runs the bundled scraper, and checks its output.
+- [src/firecrawl.js](src/firecrawl.js) runs guarded native scrapes and validates Markdown and link output.
+- [src/crawl.js](src/crawl.js) owns the crawl queue, robots rules, batch limits and session-bound cursors. [Crawl tests](test/crawl.test.js) exercise continuation and cancellation.
+- [src/map.js](src/map.js) discovers URLs from the starting page and sitemaps. [src/public-http.js](src/public-http.js) guards HTTP connections for discovery and robots requests. [Map tests](test/map.test.js) cover discovery and network boundaries.
 - [scripts/firecrawl.mjs](scripts/firecrawl.mjs) stages and verifies the pinned native binary.
 - [test/webscope.test.js](test/webscope.test.js) exercises scrape error handling, cancellation, registration, and output.
 - [English metadata](locale/en.json), [Chinese metadata](locale/zh.json), and the [icon](assets/icon.svg) are displayed by DSH.

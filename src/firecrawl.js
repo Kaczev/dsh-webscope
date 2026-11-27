@@ -28,7 +28,7 @@ const DIRECT_ENV = Object.freeze({
   NO_PROXY: '*',
 })
 
-function normalizeUrl(input) {
+export function normalizeUrl(input) {
   if (typeof input !== 'string' || input.length > MAX_URL_LENGTH || !/^https?:\/\//i.test(input)
     || /[\u0000-\u0020\u007f\\]/u.test(input)) {
     throw new Error('Expected an absolute HTTP(S) URL of at most 4096 characters.')
@@ -42,19 +42,19 @@ function normalizeUrl(input) {
   return url.href
 }
 
-function getBrowserEnv(browserMode, browserPath) {
+export function getBrowserEnv(browserMode, browserPath) {
   if (!BROWSER_MODES.includes(browserMode)) throw new Error('Invalid Webscope browser mode.')
   if (browserMode === 'never' || browserPath === '') {
     return { ...DIRECT_ENV, FIRECRAWL_CHROME_PATH: undefined }
   }
   if (typeof browserPath !== 'string' || !BROWSER_PATH_PATTERN.test(browserPath)
     || !statSync(browserPath, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error('Webscope’s browser path must point to a local Chromium executable on the DSH host.')
+    throw new Error('Webscope鈥檚 browser path must point to a local Chromium executable on the DSH host.')
   }
   return { ...DIRECT_ENV, FIRECRAWL_CHROME_PATH: browserPath }
 }
 
-function parseResult(stdout, exitCode, browserMode) {
+function parseResult(stdout, exitCode, browserMode, withLinks) {
   if (stdout?.lossy) throw new Error('Firecrawl Local output exceeded the capture limit.')
   if (!stdout?.text) throw new Error('Firecrawl Local returned no result.')
 
@@ -88,10 +88,13 @@ function parseResult(stdout, exitCode, browserMode) {
   const markdown = truncated
     ? data.markdown.slice(0, MAX_MARKDOWN_LENGTH).replace(/[\uD800-\uDBFF]$/u, '')
     : data.markdown
-  return { url, statusCode, markdown, truncated, incomplete: Boolean(data.warning) }
+  const page = { url, statusCode, markdown, truncated, incomplete: Boolean(data.warning) }
+  if (!withLinks) return page
+  if (!Array.isArray(data.links)) throw new Error('Firecrawl Local returned an unexpected links result.')
+  return { page, links: data.links }
 }
 
-export async function scrapePage(subprocess, input, signals, { browserMode = 'auto', browserPath = '' } = {}) {
+async function scrape(subprocess, input, signals, { browserMode = 'auto', browserPath = '' } = {}, withLinks) {
   const url = normalizeUrl(input)
   const deadline = AbortSignal.timeout(PROCESS_TIMEOUT_MS)
   const signal = AbortSignal.any([...signals, deadline])
@@ -102,7 +105,7 @@ export async function scrapePage(subprocess, input, signals, { browserMode = 'au
   let exitCode
   try {
     handle = subprocess.spawn({
-      argv: [EXECUTABLE, '--browser', browserMode, 'scrape', '--public-only', '--format', 'markdown',
+      argv: [EXECUTABLE, '--browser', browserMode, 'scrape', '--public-only', '--format', withLinks ? 'markdown,links' : 'markdown',
         '--timeout', String(SCRAPE_TIMEOUT_MS), '--', url],
       cwd: dirname(EXECUTABLE),
       stdio: { stdin: 'ignore', stdout: { maxBytes: MAX_STDOUT_BYTES }, stderr: { maxBytes: 4096 } },
@@ -124,5 +127,13 @@ export async function scrapePage(subprocess, input, signals, { browserMode = 'au
   }
   for (const caller of signals) caller.throwIfAborted()
   if (deadline.aborted) throw new Error('Firecrawl Local timed out.')
-  return parseResult(handle.collected.stdout?.readFrom(0), exitCode, browserMode)
+  return parseResult(handle.collected.stdout?.readFrom(0), exitCode, browserMode, withLinks)
+}
+
+export function scrapePage(subprocess, url, signals, browserOptions) {
+  return scrape(subprocess, url, signals, browserOptions, false)
+}
+
+export function scrapePageWithLinks(subprocess, url, signals, browserOptions) {
+  return scrape(subprocess, url, signals, browserOptions, true)
 }

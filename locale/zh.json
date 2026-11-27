@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Webscope",
-    "description": "通过 Firecrawl Local 读取公开网页正文并返回 Markdown。随包附带 Windows x64 版抓取器，关闭云端回退。"
+    "description": "在 Windows x64 上读取公开网页的 Markdown 正文、用游标续读多页，或从站点地图发现网址。"
   }
 }
