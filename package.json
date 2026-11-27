@@ -1,0 +1,41 @@
+{
+  "name": "dsh-webscope",
+  "version": "0.1.0",
+  "description": "Firecrawl Local page fetches for DeepSeek Harness",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Kaczev/dsh-webscope.git"
+  },
+  "type": "module",
+  "icon": "./assets/icon.svg",
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg"
+  },
+  "files": [
+    "src/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "assets/icon.svg",
+    "vendor/firecrawl-local-win32-x64.exe",
+    "vendor/firecrawl-local-win32-x64.json"
+  ],
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "stage:firecrawl": "node scripts/firecrawl.mjs stage",
+    "prepack": "node scripts/firecrawl.mjs verify"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

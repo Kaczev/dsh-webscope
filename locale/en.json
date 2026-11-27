@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Webscope",
+    "description": "Reads the main text of a public web page with Firecrawl Local and returns Markdown. The bundled scraper runs on Windows x64 with cloud fallback disabled."
+  }
+}
