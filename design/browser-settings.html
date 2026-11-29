@@ -16,7 +16,6 @@
       --dsw-alias-label-primary: #202522;
       --dsw-alias-label-secondary: #59625d;
       --dsw-alias-state-success-primary: #267557;
-      --dsw-alias-state-error-primary: #b42318;
       --dsw-radius-md: 8px;
       font-family: Inter, "Segoe UI", system-ui, sans-serif;
       font-size: 14px;
@@ -35,7 +34,6 @@
         --dsw-alias-label-primary: #edf2ee;
         --dsw-alias-label-secondary: #b5c0b9;
         --dsw-alias-state-success-primary: #70c49e;
-        --dsw-alias-state-error-primary: #ff8a80;
       }
     }
     *, *::before, *::after { box-sizing: border-box; }
@@ -65,7 +63,6 @@
       outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px;
     }
     .hint { margin: 6px 0 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }
-    .hint.error { color: var(--dsw-alias-state-error-primary); }
     .actions { display: flex; align-items: center; gap: 12px; min-height: 40px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l1); }
     button { min-height: 36px; border: 0; border-radius: var(--dsw-radius-md); padding: 7px 14px; font: inherit; font-size: 13px; cursor: pointer; }
     .save { background: var(--dsw-alias-brand-primary); color: #fff; font-weight: 600; }
@@ -87,7 +84,7 @@
     <p class="context"><strong>Webscope</strong> <span aria-hidden="true">/</span> 工具设置</p>
     <section class="settings" aria-labelledby="title">
       <h1 id="title">网页抓取</h1>
-      <p class="intro">设置 Firecrawl Local 如何使用本机的 Chromium 浏览器读取网页。</p>
+      <p class="intro">设置 Firecrawl Local 如何使用 Chromium 浏览器读取网页。</p>
       <form id="browser-form" novalidate>
         <div class="field">
           <label for="browser-mode">浏览器模式</label>
@@ -96,7 +93,7 @@
             <option value="always">始终使用浏览器</option>
             <option value="never">从不使用浏览器</option>
           </select>
-          <p class="hint" id="mode-hint">自动模式会先直接抓取；需要 JavaScript 时，再尝试启动浏览器。</p>
+          <p class="hint" id="mode-hint">先尝试不使用浏览器抓取。页面需要 JavaScript 时，Firecrawl 可尝试启动浏览器。</p>
         </div>
         <div class="field">
           <label for="browser-path">浏览器可执行文件路径</label>
@@ -128,26 +125,29 @@
     const save = document.querySelector('#save');
     const status = document.querySelector('#save-status');
     const disableOriginalFetch = document.querySelector('#original-fetch');
-    const initial = { mode: mode.value, path: path.value, disableOriginalFetch: disableOriginalFetch.checked };
+    const readForm = () => ({ mode: mode.value, path: path.value.trim(), disableOriginalFetch: disableOriginalFetch.checked });
+    let saved = readForm();
     const copy = {
-      auto: '自动模式会先直接抓取；需要 JavaScript 时，再尝试启动浏览器。',
-      always: '每次抓取都使用本机浏览器渲染页面。',
-      never: '只使用直接抓取，不启动浏览器渲染。',
+      auto: '先尝试不使用浏览器抓取。页面需要 JavaScript 时，Firecrawl 可尝试启动浏览器。',
+      always: '每次都用本机浏览器渲染页面。浏览器无法渲染时，本次抓取失败。',
+      never: '抓取网页时不启动浏览器。',
     };
     function update() {
       hint.textContent = copy[mode.value];
-      save.disabled = mode.value === initial.mode && path.value === initial.path && disableOriginalFetch.checked === initial.disableOriginalFetch;
-      status.textContent = save.disabled ? '设置尚未更改' : '有未保存的更改';
+      const draft = readForm();
+      const dirty = Object.keys(saved).some(key => saved[key] !== draft[key]);
+      save.disabled = !dirty;
+      status.textContent = dirty ? '有未保存的更改' : '设置尚未更改';
     }
     mode.addEventListener('change', update);
     path.addEventListener('input', update);
     disableOriginalFetch.addEventListener('change', update);
     form.addEventListener('submit', event => {
       event.preventDefault();
-      initial.mode = mode.value;
-      initial.path = path.value;
-      initial.disableOriginalFetch = disableOriginalFetch.checked;
-      save.disabled = true;
+      if (save.disabled) return;
+      saved = readForm();
+      path.value = saved.path;
+      update();
       status.textContent = '演示设置已保存';
     });
   </script>

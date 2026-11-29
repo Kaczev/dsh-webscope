@@ -1,7 +1,9 @@
 import { lookup } from 'node:dns/promises'
+import { addAbortListener } from 'node:events'
 import http from 'node:http'
 import https from 'node:https'
 import { BlockList, isIP } from 'node:net'
+import tls from 'node:tls'
 import { gunzipSync } from 'node:zlib'
 import { normalizeUrl } from './firecrawl.js'
 
@@ -26,12 +28,16 @@ function publicAddress(address) {
 
 const blocked = () => new Error('Webscope only allows public HTTP(S) targets.')
 
-// This is the socket's DNS lookup: it returns only the validated snapshot. Node keeps
-// the original hostname for the Host header, TLS SNI and certificate verification.
+async function publicRecords(hostname, resolve) {
+  const records = await resolve(hostname, { all: true, verbatim: true })
+  if (!records.length || !records.every(({ address, family }) => isIP(address) === family && publicAddress(address))) throw blocked()
+  return records
+}
+
+// This is the direct socket's DNS lookup: it returns only the validated snapshot.
 export function guardedLookup(resolve = lookup) {
   return (hostname, options, callback) => {
-    resolve(hostname, { all: true, verbatim: true }).then(records => {
-      if (!records.length || !records.every(({ address, family }) => isIP(address) === family && publicAddress(address))) throw blocked()
+    publicRecords(hostname, resolve).then(records => {
       const candidates = records.filter(record => !options.family || record.family === options.family)
       if (!candidates.length) throw blocked()
       if (options.all) callback(null, candidates)
@@ -40,11 +46,80 @@ export function guardedLookup(resolve = lookup) {
   }
 }
 
-function request(url, { signal, maxBytes }) {
+function parseProxy(value) {
+  if (value === '') return
+  const match = typeof value === 'string' && /^http:\/\/(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})$/.exec(value)
+  if (!match || match[0] !== value || Number(match[2]) > 65535) throw new Error('Webscope requires an unauthenticated loopback HTTP proxy with an explicit port.')
+  return { hostname: match[1] === '[::1]' ? '::1' : match[1], port: Number(match[2]) }
+}
+
+async function resolveTarget(host, resolve, signal) {
+  signal?.throwIfAborted()
+  if (isIP(host)) return host // The literal already passed readPublic's target guard.
+  let abort
+  try {
+    const records = publicRecords(host, resolve)
+    const candidates = signal ? await Promise.race([records, new Promise((_, reject) => {
+      abort = addAbortListener(signal, () => reject(signal.reason))
+    })]) : await records
+    signal?.throwIfAborted()
+    // CONNECT needs an unscoped numeric authority, not a local interface identifier.
+    if (candidates.some(({ address }) => address.includes('%'))) throw blocked()
+    return candidates[0].address
+  } finally {
+    abort?.[Symbol.dispose]()
+  }
+}
+
+function connectProxy(proxy, authority, signal) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      ...proxy, method: 'CONNECT', path: authority, signal, agent: false, maxHeaderSize: 32_768,
+      headers: { Host: authority, Connection: 'keep-alive' },
+    })
+    req.once('error', reject)
+    req.once('close', () => reject(new Error('Webscope proxy closed before accepting CONNECT.')))
+    req.once('connect', (response, socket, head) => {
+      if (response.statusCode !== 200 || head.length || signal?.aborted) {
+        socket.destroy()
+        reject(signal?.aborted ? signal.reason : new Error(`Webscope proxy did not establish a tunnel (HTTP ${response.statusCode}).`))
+        return
+      }
+      // CONNECT hands off the raw socket before the origin request owns it.
+      socket.on('error', () => {})
+      resolve(socket)
+    })
+    req.end()
+  })
+}
+
+async function proxyRequest(url, { signal, maxBytes }, proxy, resolve) {
+  const secure = url.protocol === 'https:'
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  const ip = await resolveTarget(host, resolve, signal)
+  const authority = `${isIP(ip) === 6 ? `[${ip}]` : ip}:${url.port || (secure ? 443 : 80)}`
+  signal?.throwIfAborted()
+  const socket = await connectProxy(proxy, authority, signal)
+  const transport = secure ? https : http
+  const agent = new transport.Agent()
+  agent.createConnection = () => secure ? tls.connect({
+    socket, host, servername: isIP(host) ? undefined : host, rejectUnauthorized: true,
+  }) : socket
+  try {
+    signal?.throwIfAborted()
+    // Pass the original URL so Host stays unchanged; neither HTTP nor HTTPS has a direct fallback.
+    return await request(url, { signal, maxBytes, agent })
+  } finally {
+    agent.destroy()
+    socket.destroy()
+  }
+}
+
+function request(url, { signal, maxBytes, agent = false }) {
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http
     const req = transport.get(url, {
-      agent: false, signal, lookup: guardedLookup(), maxHeaderSize: 32_768,
+      agent, signal, lookup: guardedLookup(), maxHeaderSize: 32_768,
       headers: { 'User-Agent': 'Webscope/1.0', 'Accept-Encoding': 'identity' },
     }, async response => {
       const { headers, statusCode } = response
@@ -74,14 +149,16 @@ function request(url, { signal, maxBytes }) {
   })
 }
 
-export async function readPublic(input, { signal, maxBytes = 2_000_000, allowUrl = () => true } = {}, get = request) {
+export async function readPublic(input, { signal, maxBytes = 2_000_000, allowUrl = () => true, proxyUrl = '', resolve = lookup } = {}, get = request) {
+  const proxy = parseProxy(proxyUrl)
+  const route = proxy && get === request ? (url, options) => proxyRequest(url, options, proxy, resolve) : get
   let url = new URL(normalizeUrl(input))
   for (let redirects = 0; redirects <= 5; redirects++) {
     signal?.throwIfAborted()
     const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '')
     const restricted = /(?:^|\.)(?:localhost|local|internal|home\.arpa|onion)$/i.test(host)
     if (!allowUrl(url) || (isIP(host) ? !publicAddress(host) : !host.includes('.') || restricted)) throw blocked()
-    const result = await get(url, { signal, maxBytes })
+    const result = await route(url, { signal, maxBytes })
     if (![301, 302, 303, 307, 308].includes(result.statusCode) || !result.headers.location) {
       return { ...result, url: url.href }
     }

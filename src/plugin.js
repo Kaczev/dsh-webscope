@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { EXECUTABLE, PAGE_FORMATS, scrapePage } from './firecrawl.js'
 import { createCrawler } from './crawl.js'
 import { mapSite } from './map.js'
+import { detectProxy } from './proxy.js'
 
 const TOOL_NAMES = ['webscope_fetch', 'webscope_crawl', 'webscope_map']
 function pageSchema(format) {
@@ -16,7 +17,7 @@ function pageSchema(format) {
   }
 }
 
-export function registerWebscope(ctx, config, copy) {
+export function registerWebscope(ctx, config, copy, resolveProxy = detectProxy) {
   const current = key => typeof config[key]?.get === 'function' ? config[key].get() : config[key]
   if (process.platform !== 'win32' || process.arch !== 'x64' || !existsSync(EXECUTABLE)) {
     throw new Error('Webscope requires its bundled Firecrawl Local executable for Windows x64.')
@@ -25,7 +26,10 @@ export function registerWebscope(ctx, config, copy) {
   const lifetime = new AbortController()
   ctx.effect(() => () => lifetime.abort(), 'Webscope tool lifetime')
   const signals = exec => [exec.signal, lifetime.signal]
-  const browser = () => ({ browserMode: current('browserMode'), browserPath: current('browserPath') })
+  const browser = async exec => ({
+    browserMode: current('browserMode'), browserPath: current('browserPath'),
+    proxyUrl: await resolveProxy({ signal: AbortSignal.any(signals(exec)) }),
+  })
   const crawl = createCrawler()
 
   ctx.tools.register({
@@ -46,7 +50,7 @@ export function registerWebscope(ctx, config, copy) {
     },
     timeoutMs: 30_000,
     isConcurrencySafe: () => true,
-    execute: (args, exec) => scrapePage(ctx.subprocess, args.url, signals(exec), browser(), { format: args.format, fullPage: args.fullPage }),
+    execute: async (args, exec) => scrapePage(ctx.subprocess, args.url, signals(exec), await browser(exec), { format: args.format, fullPage: args.fullPage }),
     presentCall: args => typeof args?.url === 'string'
       ? { card: 'generic', kind: 'fetch', title: args.url, rawInput: args.url }
       : undefined,
@@ -87,7 +91,7 @@ export function registerWebscope(ctx, config, copy) {
       ].filter(Boolean).join('\n\n') }],
     },
     timeoutMs: 125_000,
-    execute: (args, exec) => crawl(ctx.subprocess, args, signals(exec), browser(), exec.agent?.session.id),
+    execute: async (args, exec) => crawl(ctx.subprocess, args, signals(exec), await browser(exec), exec.agent?.session.id),
   })
 
   ctx.tools.register({
@@ -112,7 +116,7 @@ export function registerWebscope(ctx, config, copy) {
     },
     timeoutMs: 65_000,
     isConcurrencySafe: () => true,
-    execute: (args, exec) => mapSite(ctx.subprocess, args, signals(exec), browser()),
+    execute: async (args, exec) => mapSite(ctx.subprocess, args, signals(exec), await browser(exec)),
   })
 
   ctx.systemPrompt.section({

@@ -1,0 +1,366 @@
+diff --git a/apps/local/Cargo.toml b/apps/local/Cargo.toml
+index 894fe8052..5f250c58b 100644
+--- a/apps/local/Cargo.toml
++++ b/apps/local/Cargo.toml
+@@ -45,7 +45,7 @@ url = "2.5.7"
+ tokio = { version = "1.48.0", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util", "io-std", "process", "signal"] }
+ 
+ # --- engine -----------------------------------------------------------------
+-reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "zstd", "deflate", "charset", "json", "stream"] }
++reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "zstd", "deflate", "charset", "json", "stream", "socks"] }
+ axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+ clap = { version = "4", features = ["derive", "env"] }
+ futures = "0.3"
+diff --git a/apps/local/src/browser.rs b/apps/local/src/browser.rs
+index 0ef9b1302..7b76fa75a 100644
+--- a/apps/local/src/browser.rs
++++ b/apps/local/src/browser.rs
+@@ -219,6 +219,7 @@ pub struct BrowserPool {
+   chrome: PathBuf,
+   policy: NetworkPolicy,
+   user_agent: String,
++  upstream: Option<std::net::SocketAddr>,
+   launched: Mutex<Option<Launched>>,
+   pages: Semaphore,
+ }
+@@ -266,12 +267,18 @@ pub fn find_chrome() -> Option<PathBuf> {
+ }
+ 
+ impl BrowserPool {
+-  pub fn new(policy: NetworkPolicy, user_agent: &str, max_pages: usize) -> Option<Arc<Self>> {
++  pub(crate) fn new(
++    policy: NetworkPolicy,
++    user_agent: &str,
++    max_pages: usize,
++    upstream: Option<std::net::SocketAddr>,
++  ) -> Option<Arc<Self>> {
+     let chrome = find_chrome()?;
+     Some(Arc::new(Self {
+       chrome,
+       policy,
+       user_agent: user_agent.to_string(),
++      upstream,
+       launched: Mutex::new(None),
+       pages: Semaphore::new(max_pages.max(1)),
+     }))
+@@ -292,8 +299,7 @@ impl BrowserPool {
+     // Chrome does its own networking, so it is sent through a loopback proxy
+     // that applies the network policy to every connection it opens: the
+     // page, its redirects, subresources, scripts' requests and WebSockets.
+-    let proxy = crate::netguard::GuardProxy::start(self.policy)
+-      .await
++    let proxy = crate::netguard::GuardProxy::start(self.policy, self.upstream)
+       .map_err(|e| format!("could not start the browser's network guard: {e}"))?;
+     let config = BrowserConfig::builder()
+       .chrome_executable(&self.chrome)
+diff --git a/apps/local/src/fetch.rs b/apps/local/src/fetch.rs
+index 7876b5dcc..318f82378 100644
+--- a/apps/local/src/fetch.rs
++++ b/apps/local/src/fetch.rs
+@@ -152,6 +152,7 @@ impl Resolve for GuardedResolver {
+ #[derive(Clone)]
+ pub struct Fetcher {
+   client: Client,
++  _proxy: Option<Arc<crate::netguard::GuardProxy>>,
+   policy: NetworkPolicy,
+ }
+ 
+@@ -163,6 +164,19 @@ pub struct FetchOptions {
+ 
+ impl Fetcher {
+   pub fn new(policy: NetworkPolicy, user_agent: Option<&str>) -> Result<Self, String> {
++    Self::with_upstream(policy, user_agent, None)
++  }
++
++  pub(crate) fn with_upstream(
++    policy: NetworkPolicy,
++    user_agent: Option<&str>,
++    upstream: Option<SocketAddr>,
++  ) -> Result<Self, String> {
++    let proxy = upstream
++      .map(|addr| crate::netguard::GuardProxy::start(policy, Some(addr)))
++      .transpose()
++      .map_err(|e| format!("could not start the HTTP network guard: {e}"))?
++      .map(Arc::new);
+     let mut default_headers = HeaderMap::new();
+     default_headers.insert(
+       ACCEPT,
+@@ -182,7 +196,8 @@ impl Fetcher {
+       }
+     });
+ 
+-    let client = Client::builder()
++    let mut builder = Client::builder()
++      .no_proxy()
+       .user_agent(user_agent.unwrap_or(USER_AGENT))
+       .default_headers(default_headers)
+       .redirect(redirect_policy)
+@@ -190,11 +205,22 @@ impl Fetcher {
+       .connect_timeout(Duration::from_secs(10))
+       .pool_idle_timeout(Duration::from_secs(60))
+       .pool_max_idle_per_host(64)
+-      .tcp_nodelay(true)
++      .tcp_nodelay(true);
++    if let Some(proxy) = &proxy {
++      builder = builder.proxy(
++        reqwest::Proxy::all(format!("socks5h://{}", proxy.addr()))
++          .map_err(|e| format!("could not configure the HTTP network guard: {e}"))?,
++      );
++    }
++    let client = builder
+       .build()
+       .map_err(|e| format!("could not build HTTP client: {e}"))?;
+ 
+-    Ok(Self { client, policy })
++    Ok(Self {
++      client,
++      policy,
++      _proxy: proxy,
++    })
+   }
+ 
+   pub fn policy(&self) -> NetworkPolicy {
+diff --git a/apps/local/src/netguard.rs b/apps/local/src/netguard.rs
+index f7499a3c4..6d898be5f 100644
+--- a/apps/local/src/netguard.rs
++++ b/apps/local/src/netguard.rs
+@@ -29,10 +29,13 @@ pub struct GuardProxy {
+ 
+ impl GuardProxy {
+   /// Listen on a free loopback port and start serving.
+-  pub async fn start(policy: NetworkPolicy) -> std::io::Result<Self> {
+-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
++  pub fn start(policy: NetworkPolicy, upstream: Option<SocketAddr>) -> std::io::Result<Self> {
++    let runtime = tokio::runtime::Handle::try_current().map_err(std::io::Error::other)?;
++    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
++    listener.set_nonblocking(true)?;
++    let listener = TcpListener::from_std(listener)?;
+     let addr = listener.local_addr()?;
+-    let task = tokio::spawn(async move {
++    let task = runtime.spawn(async move {
+       loop {
+         // A failed accept (too many open files, say) is not a reason to
+         // stop: Chrome would lose its only way out for the rest of the run.
+@@ -41,7 +44,7 @@ impl GuardProxy {
+           continue;
+         };
+         tokio::spawn(async move {
+-          let _ = serve(client, policy).await;
++          let _ = serve(client, policy, upstream).await;
+         });
+       }
+     });
+@@ -173,7 +176,69 @@ pub async fn refusal_reason(url: &Url, policy: NetworkPolicy) -> Option<String>
+     .and_then(|refused| refused.reason)
+ }
+ 
+-async fn serve(mut client: TcpStream, policy: NetworkPolicy) -> std::io::Result<()> {
++/// Parse the canonical endpoint supplied by the embedding host. Do not use URL
++/// host normalization here: only explicit loopback socket addresses are valid.
++pub fn upstream_from_env() -> Result<Option<SocketAddr>, String> {
++  const KEY: &str = "FIRECRAWL_LOCAL_HTTP_PROXY";
++  match std::env::var(KEY) {
++    Err(std::env::VarError::NotPresent) => Ok(None),
++    Ok(value) => parse_upstream(&value)
++      .map(Some)
++      .ok_or_else(|| format!("invalid {KEY}: expected http://127.0.0.1:PORT or http://[::1]:PORT")),
++    Err(_) => Err(format!("invalid {KEY}")),
++  }
++}
++
++fn parse_upstream(value: &str) -> Option<SocketAddr> {
++  let addr = value.strip_prefix("http://")?.parse::<SocketAddr>().ok()?;
++  (addr.port() != 0
++    && matches!(
++      addr.ip(),
++      IpAddr::V4(Ipv4Addr::LOCALHOST) | IpAddr::V6(Ipv6Addr::LOCALHOST)
++    )
++    && value == format!("http://{addr}"))
++  .then_some(addr)
++}
++
++async fn dial(target: SocketAddr, proxy: Option<SocketAddr>) -> std::io::Result<TcpStream> {
++  let Some(proxy) = proxy else {
++    return TcpStream::connect(target).await;
++  };
++  let mut stream = TcpStream::connect(proxy).await?;
++  // Send only the numeric address already checked by the network guard.
++  let request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
++  stream.write_all(request.as_bytes()).await?;
++  // Read just the headers, without consuming any tunneled bytes. Bound size
++  // and rely on the caller's connection timeout for slow responses.
++  let mut header = Vec::new();
++  loop {
++    if header.len() == 16 * 1024 {
++      return Err(std::io::Error::other("oversized HTTP CONNECT response"));
++    }
++    header.push(stream.read_u8().await?);
++    if header.ends_with(b"\r\n\r\n") {
++      break;
++    }
++  }
++  let line = header.split(|b| *b == b'\r').next().unwrap_or_default();
++  let mut fields = line.split(|b| *b == b' ');
++  if !matches!(fields.next(), Some(b"HTTP/1.0" | b"HTTP/1.1"))
++    || !fields.next().is_some_and(|status| {
++      status.len() == 3 && status[0] == b'2' && status[1..].iter().all(u8::is_ascii_digit)
++    })
++  {
++    return Err(std::io::Error::other(
++      "HTTP CONNECT proxy refused the tunnel",
++    ));
++  }
++  Ok(stream)
++}
++
++async fn serve(
++  mut client: TcpStream,
++  policy: NetworkPolicy,
++  proxy: Option<SocketAddr>,
++) -> std::io::Result<()> {
+   // Greeting: version, then the auth methods the client offers. No auth is
+   // needed on a loopback listener only this process's Chrome is told about.
+   let mut head = [0u8; 2];
+@@ -230,8 +295,7 @@ async fn serve(mut client: TcpStream, policy: NetworkPolicy) -> std::io::Result<
+   };
+   let mut upstream = None;
+   for target in targets {
+-    if let Ok(Ok(stream)) =
+-      tokio::time::timeout(Duration::from_secs(15), TcpStream::connect(target)).await
++    if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(15), dial(target, proxy)).await
+     {
+       upstream = Some(stream);
+       break;
+@@ -288,10 +352,77 @@ mod tests {
+     port
+   }
+ 
++  #[test]
++  fn upstream_must_be_an_explicit_loopback_http_socket() {
++    for good in ["http://127.0.0.1:80", "http://[::1]:7890"] {
++      assert!(parse_upstream(good).is_some(), "{good}");
++    }
++    for bad in [
++      "http://localhost:7890",
++      "http://127.0.0.2:7890",
++      "http://127.0.0.1:0",
++      "http://127.0.0.1:80/",
++      "socks5://127.0.0.1:7890",
++      "http://8.8.8.8:80",
++    ] {
++      assert!(parse_upstream(bad).is_none(), "{bad}");
++    }
++  }
++
++  #[tokio::test]
++  async fn connect_only_sends_checked_numeric_targets_and_preserves_tunnel_bytes() {
++    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
++    let proxy = GuardProxy::start(
++      NetworkPolicy::PublicOnly,
++      Some(listener.local_addr().unwrap()),
++    )
++    .unwrap();
++    let (code, _) = ask(proxy.addr(), &name("localhost"), 80).await;
++    assert_eq!(code, REPLY_NOT_ALLOWED);
++    let upstream = tokio::spawn(async move {
++      let (mut stream, _) = listener.accept().await.unwrap();
++      let expected = b"CONNECT 1.1.1.1:80 HTTP/1.1\r\nHost: 1.1.1.1:80\r\n\r\n";
++      let mut request = vec![0; expected.len()];
++      stream.read_exact(&mut request).await.unwrap();
++      assert_eq!(request, expected);
++      stream
++        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\nhello")
++        .await
++        .unwrap();
++    });
++    let (code, mut stream) = ask(proxy.addr(), &[1, 1, 1, 1, 1], 80).await;
++    assert_eq!(code, REPLY_OK);
++    let mut bytes = [0; 5];
++    stream.read_exact(&mut bytes).await.unwrap();
++    assert_eq!(&bytes, b"hello");
++    upstream.await.unwrap();
++  }
++
++  #[tokio::test]
++  async fn failed_upstream_never_falls_back_to_a_direct_connection() {
++    let port = echo_server().await;
++    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
++    let proxy = GuardProxy::start(
++      NetworkPolicy::AllowPrivate,
++      Some(listener.local_addr().unwrap()),
++    )
++    .unwrap();
++    let upstream = tokio::spawn(async move {
++      let (mut stream, _) = listener.accept().await.unwrap();
++      stream
++        .write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
++        .await
++        .unwrap();
++    });
++    let (code, _) = ask(proxy.addr(), &[1, 127, 0, 0, 1], port).await;
++    assert_eq!(code, REPLY_FAILURE);
++    upstream.await.unwrap();
++  }
++
+   #[tokio::test]
+   async fn public_only_refuses_loopback_private_and_local_names() {
+     let port = echo_server().await;
+-    let proxy = GuardProxy::start(NetworkPolicy::PublicOnly).await.unwrap();
++    let proxy = GuardProxy::start(NetworkPolicy::PublicOnly, None).unwrap();
+     for address in [
+       vec![1, 127, 0, 0, 1],
+       vec![1, 10, 0, 0, 5],
+@@ -310,9 +441,7 @@ mod tests {
+   #[tokio::test]
+   async fn allow_private_reaches_loopback_but_never_metadata() {
+     let port = echo_server().await;
+-    let proxy = GuardProxy::start(NetworkPolicy::AllowPrivate)
+-      .await
+-      .unwrap();
++    let proxy = GuardProxy::start(NetworkPolicy::AllowPrivate, None).unwrap();
+ 
+     let (code, mut stream) = ask(proxy.addr(), &[1, 127, 0, 0, 1], port).await;
+     assert_eq!(code, REPLY_OK);
+@@ -366,18 +495,14 @@ mod tests {
+ 
+   #[tokio::test]
+   async fn only_connect_is_supported() {
+-    let proxy = GuardProxy::start(NetworkPolicy::AllowPrivate)
+-      .await
+-      .unwrap();
++    let proxy = GuardProxy::start(NetworkPolicy::AllowPrivate, None).unwrap();
+     let mut stream = TcpStream::connect(proxy.addr()).await.unwrap();
+     stream.write_all(&[5, 1, 0]).await.unwrap();
+     let mut chosen = [0u8; 2];
+     stream.read_exact(&mut chosen).await.unwrap();
+-    // Command 3 is UDP associate.
+-    stream
+-      .write_all(&[5, 3, 0, 1, 127, 0, 0, 1, 0, 53])
+-      .await
+-      .unwrap();
++    // Command 3 is UDP associate. Send only the header: it is rejected
++    // before the address, and unread bytes can reset the socket on Windows.
++    stream.write_all(&[5, 3, 0, 1]).await.unwrap();
+     let mut answer = [0u8; 10];
+     stream.read_exact(&mut answer).await.unwrap();
+     assert_eq!(answer[1], REPLY_COMMAND_NOT_SUPPORTED);
+diff --git a/apps/local/src/scrape.rs b/apps/local/src/scrape.rs
+index b2c5c57ff..6a202639f 100644
+--- a/apps/local/src/scrape.rs
++++ b/apps/local/src/scrape.rs
+@@ -257,12 +257,13 @@ impl Engine {
+       .user_agent
+       .clone()
+       .unwrap_or_else(|| crate::fetch::USER_AGENT.to_string());
++    let upstream = crate::netguard::upstream_from_env()?;
+     let browser = match cfg.browser {
+       BrowserMode::Never => None,
+-      _ => BrowserPool::new(cfg.policy, &user_agent, 6),
++      _ => BrowserPool::new(cfg.policy, &user_agent, 6, upstream),
+     };
+     Ok(Self {
+-      fetcher: Fetcher::new(cfg.policy, cfg.user_agent.as_deref())?,
++      fetcher: Fetcher::with_upstream(cfg.policy, cfg.user_agent.as_deref(), upstream)?,
+       browser,
+       browser_mode: cfg.browser,
+       in_flight: std::sync::atomic::AtomicUsize::new(0),

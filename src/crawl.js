@@ -61,9 +61,12 @@ function newState(args) {
   }
 }
 
-async function getRobots(state, read, signal) {
+async function getRobots(state, read, signal, proxyUrl) {
   const url = new URL('/robots.txt', state.seed).href
-  const { text, statusCode } = await read(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), maxBytes: 512_000 })
+  const { text, statusCode } = await read(url, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), maxBytes: 512_000,
+    ...(proxyUrl ? { proxyUrl } : {}),
+  })
   if (statusCode >= 500 || statusCode === 429) throw new Error(`Could not verify robots.txt (HTTP ${statusCode}).`)
   const rules = robotsParser(url, statusCode >= 200 && statusCode < 300 ? text : '')
   const agents = ['FirecrawlLocal', 'Webscope']
@@ -88,7 +91,7 @@ function discover(state, links, depth) {
 
 async function nextBatch(state, subprocess, signal, browser, read) {
   const started = Date.now()
-  state.robots ??= await getRobots(state, read, signal)
+  state.robots ??= await getRobots(state, read, signal, browser?.proxyUrl)
   const result = { pages: [], errors: 0, robotsBlocked: 0, nextCursor: null }
   let remaining = BATCH_TEXT
   for (let attempts = 0; attempts < BATCH_SIZE && state.queue.length && state.count < state.limit && remaining; attempts++) {

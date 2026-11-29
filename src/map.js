@@ -68,14 +68,15 @@ function* sitemapLocations(xml) {
   }
 }
 
-export async function mapSite(_subprocess, args, signals, _browserOptions, read = readPublic) {
+export async function mapSite(_subprocess, args, signals, browserOptions, read = readPublic) {
   const start = normalizeUrl(args?.url)
   const { search = '' } = args
   if (typeof search !== 'string' || search.length > 200 || /[\x00-\x1f\x7f]/u.test(search)) {
     throw new Error('Search must be at most 200 characters without control characters.')
   }
   const signal = AbortSignal.any([...signals, AbortSignal.timeout(55_000)])
-  const first = await read(start, { signal, maxBytes: 2_000_000 })
+  const readOptions = browserOptions?.proxyUrl ? { signal, proxyUrl: browserOptions.proxyUrl } : { signal }
+  const first = await read(start, { ...readOptions, maxBytes: 2_000_000 })
   const { origin } = new URL(first.url)
   const needle = search.trim().toLowerCase()
   const urls = new Set()
@@ -110,7 +111,7 @@ export async function mapSite(_subprocess, args, signals, _browserOptions, read 
   }
   async function optionalRead(url, maxBytes) {
     try {
-      const result = await read(url, { signal, maxBytes })
+      const result = await read(url, { ...readOptions, maxBytes })
       if (ok(result)) return result
       if (![404, 410].includes(result.statusCode)) truncated = true
     } catch {

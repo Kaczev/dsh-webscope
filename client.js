@@ -10,6 +10,7 @@ window.__ModuleLoader__.load({
     const modes = ['auto', 'always', 'never']
     // Match the Host schema. Only the Host can check whether the file exists.
     const pathPattern = /^(?:[a-z]:[\\/](?:[^<>:"/\\|?*\x00-\x1f]+[\\/])*[^<>:"/\\|?*\x00-\x1f]+\.exe)?$(?![\s\S])/i
+    const normalizeField = (key, value) => key === 'browserPath' ? value.trim() : value
     const copy = {
       en: {
         title: 'Web fetching',
@@ -20,9 +21,9 @@ window.__ModuleLoader__.load({
         auto: 'Auto (recommended)',
         always: 'Always use browser',
         never: 'Never use browser',
-        autoHint: 'Try a direct fetch first. Firecrawl can open a browser if the page needs JavaScript.',
+        autoHint: 'Try fetching without a browser first. Firecrawl can open a browser if the page needs JavaScript.',
         alwaysHint: 'Render each page in a local browser. The fetch fails if browser rendering is unavailable.',
-        neverHint: 'Fetch directly without launching a browser.',
+        neverHint: 'Fetch without launching a browser.',
         path: 'Browser executable path',
         pathHint: 'Use Chrome or another Chromium browser installed on the DSH host. Leave blank for automatic discovery. Firecrawl does not download a browser.',
         pathIgnored: 'This path is ignored in Never mode.',
@@ -43,14 +44,14 @@ window.__ModuleLoader__.load({
         title: '网页抓取',
         disableOriginalFetch: '禁用原版 web_fetch',
         disableOriginalFetchHint: '开启时，DSH 会隐藏原版工具并拦截调用。关闭并保存可恢复原版工具。',
-        intro: '设置 Firecrawl Local 如何使用本机的 Chromium 浏览器读取网页。',
+        intro: '设置 Firecrawl Local 如何使用 Chromium 浏览器读取网页。',
         mode: '浏览器模式',
         auto: '自动（推荐）',
         always: '始终使用浏览器',
         never: '从不使用浏览器',
-        autoHint: '先直接抓取。页面需要 JavaScript 时，Firecrawl 可尝试启动浏览器。',
+        autoHint: '先尝试不使用浏览器抓取。页面需要 JavaScript 时，Firecrawl 可尝试启动浏览器。',
         alwaysHint: '每次都用本机浏览器渲染页面。浏览器无法渲染时，本次抓取失败。',
-        neverHint: '直接抓取网页，不启动浏览器。',
+        neverHint: '抓取网页时不启动浏览器。',
         path: '浏览器可执行文件路径',
         pathHint: '填写 DSH 主机上已安装的 Chrome 或其他 Chromium 系浏览器。留空时自动查找，Firecrawl 不会下载浏览器。',
         pathIgnored: '从不使用浏览器时，此路径不生效。',
@@ -114,7 +115,7 @@ window.__ModuleLoader__.load({
       const browserPath = draft?.fields.browserPath?.value ?? saved.browserPath
       const invalidPath = !pathPattern.test(browserPath.trim())
       const edits = Object.entries(draft?.fields ?? {})
-      const pending = edits.filter(([key, field]) => (key === 'browserPath' ? field.value.trim() : field.value) !== saved[key])
+      const pending = edits.filter(([key, field]) => normalizeField(key, field.value) !== saved[key])
       const conflict = pending.some(([key, field]) => field.base !== saved[key])
       const ready = snapshot.status === 'ready'
       const editable = ready && snapshot.writable && !saving
@@ -130,7 +131,7 @@ window.__ModuleLoader__.load({
         setFeedback(null)
         setDraft(previous => {
           const fields = { ...previous?.fields }
-          if ((key === 'browserPath' ? value.trim() : value) === saved[key]) delete fields[key]
+          if (normalizeField(key, value) === saved[key]) delete fields[key]
           else fields[key] = { value, base: previous?.fields[key]?.base ?? saved[key] }
           return Object.keys(fields).length ? { fields } : null
         })
@@ -144,7 +145,7 @@ window.__ModuleLoader__.load({
         setFeedback(null)
         try {
           const ops = pending.map(([key, { value }]) => ({
-            op: 'set', path: [key], value: key === 'browserPath' ? value.trim() : value,
+            op: 'set', path: [key], value: normalizeField(key, value),
           }))
           if (await form.mutate(ops, snapshot.revision)) {
             setDraft(null)

@@ -14,19 +14,32 @@ const provenance = Object.freeze({
   rustc: '1.100.0',
   cargoArgs: ['build', '--release', '--locked', '--bin', 'firecrawl-local'],
   buildEnv: { CARGO_PROFILE_RELEASE_LTO: 'false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16' },
-  sha256: 'bc0ba713d6aec11a7f2dcda3b2c695c39dd771cabeb1ec229f8feb155bcb4d34',
+  patch: 'scripts/firecrawl-proxy.patch',
+  patchSha256: 'c5c64eb9ae76cf48d77ae237f9c6d8b314314d8246e20d4e4d2084c18cacb770',
+  sha256: '338f21a5a9f67e20bc4d780e31118dcb260ad5b717015dc567310499f08aa965',
 })
 const metadataPath = fileURLToPath(new URL('../vendor/firecrawl-local-win32-x64.json', import.meta.url))
 const metadata = `${JSON.stringify(provenance, null, 2)}\n`
 
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
 async function verifyBinary(path) {
-  const bytes = await readFile(path)
-  const hash = createHash('sha256').update(bytes).digest('hex')
+  const hash = sha256(await readFile(path))
   if (hash !== provenance.sha256) throw new Error(`Firecrawl Local SHA-256 mismatch for ${path}: ${hash}`)
+}
+
+async function verifyPatch() {
+  const patch = await readFile(new URL(`../${provenance.patch}`, import.meta.url), 'utf8')
+  if (sha256(patch.replaceAll('\r\n', '\n')) !== provenance.patchSha256) {
+    throw new Error('Firecrawl Local source patch SHA-256 mismatch.')
+  }
 }
 
 async function main([command, source, ...extra]) {
   if (command === 'stage' && source && extra.length === 0) {
+    await verifyPatch()
     await verifyBinary(source)
     await mkdir(dirname(EXECUTABLE), { recursive: true })
     await copyFile(source, EXECUTABLE)
@@ -36,6 +49,7 @@ async function main([command, source, ...extra]) {
     return
   }
   if (command === 'verify' && source === undefined) {
+    await verifyPatch()
     await verifyBinary(EXECUTABLE)
     if (await readFile(metadataPath, 'utf8') !== metadata) throw new Error('Firecrawl Local provenance mismatch.')
     console.log(`Verified Firecrawl Local SHA-256: ${provenance.sha256}`)
