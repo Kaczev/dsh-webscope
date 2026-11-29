@@ -1,6 +1,6 @@
 # Webscope source index
 
-- [README.md](README.md) covers tool behavior, prerequisites, and local packaging.
+- [English README](README.md) and [简体中文 README](README.zh-CN.md) cover tool behavior, prerequisites, and local packaging.
 - [package.json](package.json) and [cordis.patch.yml](cordis.patch.yml) define the bundle and its Host and Client entries.
 - [src/index.js](src/index.js) declares the Host Config, service dependencies, and model-facing text.
 - [client.js](client.js) renders and saves Webscope settings in the bundle detail page.

@@ -1,5 +1,7 @@
 # Webscope
 
+English · [简体中文](README.zh-CN.md)
+
 Give Webscope a public HTTP(S) URL. Pick the tool by what you need back.
 
 | Tool | Result |

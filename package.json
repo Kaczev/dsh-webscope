@@ -1,6 +1,6 @@
 {
   "name": "dsh-webscope",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Read public pages, resume site crawls, and discover sitemap URLs in DeepSeek Harness",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -22,6 +22,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "assets/icon.svg",
+    "README.zh-CN.md",
     "scripts/firecrawl-proxy.patch",
     "scripts/firecrawl.mjs",
     "vendor/firecrawl-local-win32-x64.exe",
