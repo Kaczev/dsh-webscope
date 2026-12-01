@@ -29,9 +29,12 @@ function fake(envelopeValue = envelope) {
 
 test('keeps the default Markdown request and result shape', async () => {
   const { subprocess, calls } = fake()
-  assert.deepEqual(await scrapePage(subprocess, url, []), {
+  const baseline = await scrapePage(subprocess, url, [])
+  assert.deepEqual(baseline, {
     url, statusCode: 200, markdown: '# Main', truncated: false, incomplete: false,
   })
+  assert.deepEqual(await scrapePage(subprocess, url, [], undefined, { format: '' }), baseline)
+  assert.deepEqual(calls[1].argv, calls[0].argv)
   assert.deepEqual(calls[0].argv, [EXECUTABLE, '--browser', 'auto', 'scrape', '--public-only', '--format',
     'markdown', '--timeout', '23000', '--', url])
 })

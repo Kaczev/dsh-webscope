@@ -27,13 +27,13 @@ function fixture({ content, robots = '', status = 200, onSpawn, start = root } =
 
 test('fetches only requested batches, rotates isolated cursors and stops at 10 by default', async () => {
   const { run, calls, reads } = fixture()
-  const first = await run({ url: root })
+  const first = await run({ url: root, cursor: '' })
   assert.deepEqual(calls, [root, ...urls.slice(0, 4)])
   assert.equal(first.pages.length, 5)
   await assert.rejects(run({ cursor: first.nextCursor }, 'other'), /Unknown or expired/)
   await assert.rejects(run({ cursor: first.nextCursor, limit: 15 }), /cursor alone/)
   await assert.rejects(run({ cursor: first.nextCursor, include: ['.*'] }), /cursor alone/)
-  const last = await run({ cursor: first.nextCursor })
+  const last = await run({ cursor: first.nextCursor, url: '' })
   assert.deepEqual(last.pages.map(p => p.url), urls.slice(4, 9))
   assert.equal(last.nextCursor, null)
   assert.deepEqual(reads, ['https://example.com/robots.txt'])

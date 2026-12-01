@@ -132,7 +132,7 @@ function parseResult(stdout, exitCode, browserMode, format, withLinks, proxyUrl)
 
 async function scrape(subprocess, input, signals, { browserMode = 'auto', browserPath = '', proxyUrl } = {}, options = {}) {
   const url = normalizeUrl(input)
-  const format = options.format ?? 'markdown'
+  const format = options.format === '' ? 'markdown' : options.format ?? 'markdown'
   const fullPage = options.fullPage ?? false
   if (!PAGE_FORMATS.includes(format)) throw new Error('Invalid Webscope output format.')
   if (typeof fullPage !== 'boolean') throw new Error('fullPage must be a boolean.')

@@ -143,6 +143,11 @@ export function createCrawler({ read = readPublic } = {}) {
     if (typeof sessionId !== 'string' || !sessionId.trim()) throw new Error('A session ID is required to crawl.')
     const now = Date.now()
     for (const [key, entry] of entries) if (!entry.busy && entry.expires <= now) entries.delete(key)
+    if (args?.url === '' || args?.cursor === '') {
+      args = { ...args }
+      if (args.url === '') delete args.url
+      if (args.cursor === '') delete args.cursor
+    }
     const cursor = args?.cursor
     let entry
     let key
