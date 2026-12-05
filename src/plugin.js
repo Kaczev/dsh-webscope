@@ -3,35 +3,43 @@ import { EXECUTABLE, PAGE_FORMATS, scrapePage } from './firecrawl.js'
 import { createCrawler } from './crawl.js'
 import { mapSite } from './map.js'
 import { detectProxy } from './proxy.js'
+import { createWebBackends, configValue } from './web-backends.js'
+import { searchTool } from './search.js'
 
-const TOOL_NAMES = ['webscope_fetch', 'webscope_crawl', 'webscope_map']
-function pageSchema(format) {
+const TOOL_NAMES = ['webscope_search', 'webscope_fetch', 'webscope_crawl', 'webscope_map']
+function pageSchema(format, remote = false) {
   return {
     type: 'object', additionalProperties: false,
     required: ['url', 'statusCode', format, 'truncated', 'incomplete'],
     properties: {
-      url: { type: 'string' }, statusCode: { type: 'integer' },
+      url: { type: 'string' },
+      statusCode: remote ? { oneOf: [{ type: 'integer' }, { type: 'null' }] } : { type: 'integer' },
       [format]: format === 'links' ? { type: 'array', items: { type: 'string' } } : { type: 'string' },
+      ...(remote ? { modelAssisted: { type: 'boolean' } } : {}),
       truncated: { type: 'boolean' }, incomplete: { type: 'boolean' },
     },
   }
 }
 
 export function registerWebscope(ctx, config, copy, resolveProxy = detectProxy) {
-  const current = key => typeof config[key]?.get === 'function' ? config[key].get() : config[key]
+  const current = key => configValue(config, key)
   if (process.platform !== 'win32' || process.arch !== 'x64' || !existsSync(EXECUTABLE)) {
     throw new Error('Webscope requires its bundled Firecrawl Local executable for Windows x64.')
   }
 
   const lifetime = new AbortController()
+  const logger = ctx.logger('webscope')
   ctx.effect(() => () => lifetime.abort(), 'Webscope tool lifetime')
   const signals = exec => [exec.signal, lifetime.signal]
   const browser = async exec => ({
-    browserMode: current('browserMode'), browserPath: current('browserPath'),
+    browserMode: current('browserMode'), browserPath: current('browserPath'), logger,
     proxyUrl: await resolveProxy({ signal: AbortSignal.any(signals(exec)) }),
   })
   const crawl = createCrawler()
+  const backends = createWebBackends(ctx, config, async (args, exec, signal) =>
+    scrapePage(ctx.subprocess, args.url, [signal], await browser(exec), { format: args.format, fullPage: args.fullPage }))
 
+  ctx.tools.register(searchTool(backends.search, signals))
   ctx.tools.register({
     name: 'webscope_fetch',
     description: copy.description,
@@ -44,13 +52,13 @@ export function registerWebscope(ctx, config, copy, resolveProxy = detectProxy) 
       },
     },
     output: {
-      schema: { oneOf: PAGE_FORMATS.map(pageSchema) },
+      schema: { oneOf: PAGE_FORMATS.map(format => pageSchema(format, format === 'markdown')) },
       render: (_args, result) => [{ type: 'text', text: renderPage(result) }],
-      presentationMeta: (_args, { url, statusCode, truncated }) => ({ url, statusCode, truncated }),
+      presentationMeta: (_args, { url, statusCode, truncated }) => ({ url, ...(statusCode === null ? {} : { statusCode }), truncated }),
     },
-    timeoutMs: 30_000,
+    timeoutMs: 78_000,
     isConcurrencySafe: () => true,
-    execute: async (args, exec) => scrapePage(ctx.subprocess, args.url, signals(exec), await browser(exec), { format: args.format, fullPage: args.fullPage }),
+    execute: (args, exec) => backends.fetch(args, exec, AbortSignal.any(signals(exec))),
     presentCall: args => typeof args?.url === 'string'
       ? { card: 'generic', kind: 'fetch', title: args.url, rawInput: args.url }
       : undefined,
@@ -129,10 +137,11 @@ export function registerWebscope(ctx, config, copy, resolveProxy = detectProxy) 
 function renderPage(page) {
   const { url, statusCode, truncated, incomplete } = page
   const format = PAGE_FORMATS.find(key => Object.hasOwn(page, key))
-  const header = `Fetched ${url} (HTTP ${statusCode})`
+  const status = statusCode === null ? '' : ` (HTTP ${statusCode})`
+  const header = page.modelAssisted ? `Read ${url} (model-assisted Markdown)` : `Fetched ${url}${status}`
   const notice = 'External web content follows.'
   const content = format === 'links' ? JSON.stringify({ links: page.links }) : page[format] || '(No content extracted.)'
-  const warning = incomplete ? '\n\n(Firecrawl Local reported that the result may be incomplete.)' : ''
+  const warning = incomplete ? '\n\n(The provider reported that the result may be incomplete.)' : ''
   const footer = truncated ? '\n\n(Output truncated.)' : ''
   return `${header}\n\n${notice}\n\n${content}${warning}${footer}`
 }

@@ -1,0 +1,558 @@
+diff --git a/apps/local/src/browser.rs b/apps/local/src/browser.rs
+index 7b76fa75a..d92f0880c 100644
+--- a/apps/local/src/browser.rs
++++ b/apps/local/src/browser.rs
+@@ -66,6 +66,91 @@ const NETWORK_TRACKER: &str = r#"(() => {
+   };
+ })()"#;
+ 
++// Run this only after the normal settle, or when a suspected shell goes quiet.
++// A little visible text says nothing about whether the main content has loaded.
++const RENDERED_JS_SHELL_PROBE: &str = r#"(observeShell => {
++  const body = document.body;
++  if (!body) return 'unknown';
++  const furniture = 'header, nav, footer, aside, [role=banner], [role=navigation], [role=contentinfo], [role=complementary]';
++  const main = 'main, article, [role=main]';
++  const inContent = el => !el.closest(furniture);
++  const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
++  const scripts = Array.from(document.scripts).filter(s =>
++    /^(?:|module|(?:text|application)\/(?:java|ecma)script)$/i.test(s.type.trim()) &&
++    (s.src || s.textContent.trim()));
++  if (!observeShell && !scripts.length) return 'unknown';
++
++  const mount = '#root, #app, #__next, #__nuxt, #svelte, #___gatsby, [data-reactroot], [ng-app], [ng-view], [ng-version], app-root, #q-app, #elm';
++  const loading = '[role=progressbar], [data-skeleton], .skeleton, .spinner';
++  const needsJs = /(?:enable javascript|requires javascript|javascript is (?:disabled|required))/i;
++
++  // Some sites fill an ordinary empty container from a script. Require a
++  // literal DOM lookup and a write in that script, even for a placeholder ID.
++  const hasScriptTarget = () => scripts.some(script => {
++    if (script.src) return false;
++    const code = script.textContent.slice(0, 200000);
++    const writesDom = /\.(?:innerHTML|textContent|innerText)\s*\+?=(?!=)|\.(?:append(?:Child)?|replaceChildren|insertAdjacentHTML|html)\s*\(/;
++    if (!writesDom.test(code)) return false;
++    const lookup = /\bgetElementById\s*\(\s*(['"])([\w-]+)\1|(?:\bquerySelector|\$)\s*\(\s*(['"])#([\w-]+)\3/g;
++    for (const match of code.matchAll(lookup)) {
++      const target = document.getElementById(match[2] || match[4]);
++      if (target && inContent(target) && !target.firstElementChild && !target.textContent.trim()) return true;
++    }
++    return false;
++  });
++  const shellEvidence = () => scripts.length > 0 && (
++    document.documentElement.matches(mount) || body.matches(mount) ||
++    Array.from(body.querySelectorAll(mount)).some(inContent) ||
++    Array.from(body.querySelectorAll('[aria-busy=true], [data-loading=true], ' + loading)).some(el => inContent(el) && visible(el)) ||
++    Array.from(document.querySelectorAll('noscript')).some(el => needsJs.test(el.textContent)) ||
++    hasScriptTarget()
++  );
++  const shell = !observeShell && shellEvidence();
++  if (!observeShell && !shell) return 'unknown';
++
++  // Ignore navigation, chrome and loading messages when measuring content.
++  // If the page identifies its main region, only count what's inside it.
++  const skip = furniture + ', script, style, noscript, template, [hidden], [aria-hidden=true], ' + loading;
++  const loadingText = /^(?:(?:loading|please wait|initializing|fetching)(?:[.!…]*|\s.{0,100}(?:\.{2,}|…))|\.{2,}|…)$/i;
++  const prose = 'p, blockquote, pre, td, dd, li';
++  const hasContent = root => {
++    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
++      acceptNode(node) {
++        return node.nodeType === Node.ELEMENT_NODE && node.matches(skip)
++          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
++      },
++    });
++    const range = document.createRange();
++    let chars = 0;
++    let linkChars = 0;
++    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
++      if (node.nodeType === Node.ELEMENT_NODE) {
++        if (node.shadowRoot && hasContent(node.shadowRoot)) return true;
++        if (node.matches('img, video, canvas, iframe, audio, svg') && !node.closest('a') &&
++            visible(node) && node.clientWidth >= 100 && node.clientHeight >= 60) return true;
++        continue;
++      }
++      const text = node.textContent.trim();
++      const el = node.parentElement;
++      if (!text || loadingText.test(text) || needsJs.test(text) || el.closest('h1, h2, h3, h4, h5, h6')) continue;
++      if (getComputedStyle(el).visibility !== 'visible') continue;
++      range.selectNode(node);
++      if (!range.getClientRects().length) continue;
++      const length = text.replace(/\s/g, '').length;
++      if (el.closest('a[href]')) {
++        linkChars += length;
++      } else {
++        chars += length;
++        if (chars >= 80 || (length >= 12 && el.closest(prose))) return true;
++      }
++    }
++    return root !== body && linkChars >= 40;
++  };
++  const mainRegions = Array.from(body.querySelectorAll(main)).filter(inContent);
++  if ((mainRegions.length ? mainRegions : [body]).some(hasContent)) return 'content';
++  return shell ? 'shell' : 'unknown';
++})"#;
++
+ /// Serialises the page with open shadow roots flattened into their hosts, so
+ /// content inside web components is not lost. Returns null when the page has
+ /// no shadow roots and the normal serialisation is enough.
+@@ -192,9 +277,11 @@ impl NetWatch {
+       .unwrap_or(0);
+     pending == 0 && quiet >= Duration::from_millis(350)
+   }
++}
+ 
+-  fn stop(self) {
+-    for t in self.tasks {
++impl Drop for NetWatch {
++  fn drop(&mut self) {
++    for t in &self.tasks {
+       t.abort();
+     }
+   }
+@@ -205,6 +292,7 @@ pub struct Rendered {
+   pub final_url: String,
+   pub status: Option<u16>,
+   pub screenshot_png: Option<Vec<u8>>,
++  pub unresolved_js_shell: bool,
+ }
+ 
+ struct Launched {
+@@ -361,7 +449,12 @@ impl BrowserPool {
+         .map_err(|e| format!("could not open a tab: {e}"))?
+     };
+ 
+-    let result = tokio::time::timeout(timeout, self.drive(&page, url, wait_for, screenshot)).await;
++    let deadline = Instant::now().checked_add(timeout);
++    let result = tokio::time::timeout(
++      timeout,
++      self.drive(&page, url, wait_for, screenshot, deadline),
++    )
++    .await;
+     let _ = page.close().await;
+     match result {
+       Ok(r) => r,
+@@ -375,28 +468,14 @@ impl BrowserPool {
+     url: &Url,
+     wait_for: Duration,
+     screenshot: bool,
++    deadline: Option<Instant>,
+   ) -> Result<Rendered, String> {
+     page
+       .set_user_agent(self.user_agent.as_str())
+       .await
+       .map_err(|e| format!("could not set the user agent: {e}"))?;
+     let _ = page.evaluate_on_new_document(NETWORK_TRACKER).await;
+-    let watch = NetWatch::start(page).await;
+-    let result = self
+-      .drive_watched(page, url, wait_for, screenshot, &watch)
+-      .await;
+-    watch.stop();
+-    result
+-  }
+-
+-  async fn drive_watched(
+-    &self,
+-    page: &chromiumoxide::Page,
+-    url: &Url,
+-    wait_for: Duration,
+-    screenshot: bool,
+-    watch: &NetWatch,
+-  ) -> Result<Rendered, String> {
++    let watch = &NetWatch::start(page).await;
+     if let Err(e) = page.goto(url.as_str()).await {
+       // The guard may have refused this address or one it redirected to.
+       let mut reason = crate::netguard::refusal_reason(url, self.policy).await;
+@@ -418,8 +497,21 @@ impl BrowserPool {
+       .map(|resp| resp.status as u16);
+ 
+     let trace = std::env::var_os("FIRECRAWL_LOCAL_TRACE").is_some();
++    let scroll = std::env::var_os("FIRECRAWL_LOCAL_SCROLL").is_some();
+     let t0 = Instant::now();
+-    settle(page, watch, Duration::from_secs(10), true).await;
++    settle(page, watch, Duration::from_secs(10), SettleFor::Page).await;
++    let check_shell = status.is_none_or(|status| (200..400).contains(&status));
++    let mut unresolved_js_shell =
++      check_shell && rendered_shell_state(page, false).await == ShellState::Shell;
++    if unresolved_js_shell {
++      let remaining = deadline.map_or(Duration::MAX, |end| {
++        end.saturating_duration_since(Instant::now())
++      });
++      let budget = shell_settle_budget(t0.elapsed(), remaining, wait_for, scroll);
++      if settle(page, watch, budget, SettleFor::Shell).await {
++        unresolved_js_shell = false;
++      }
++    }
+     if trace {
+       eprintln!("[render] first settle {:?}", t0.elapsed());
+       if let Ok(open) = watch.in_flight.lock() {
+@@ -437,11 +529,10 @@ impl BrowserPool {
+     let before_scroll = Instant::now();
+     // Scrolling costs most of a second per rendered page and helped on few
+     // pages in testing, so it is opt-in: FIRECRAWL_LOCAL_SCROLL=1.
+-    let scrolled =
+-      std::env::var_os("FIRECRAWL_LOCAL_SCROLL").is_some() && scroll_through(page).await;
++    let scrolled = scroll && scroll_through(page).await;
+     let changed = scrolled && page_changed_since(page, watch, before_scroll).await;
+     if changed {
+-      settle(page, watch, Duration::from_millis(2500), false).await;
++      settle(page, watch, Duration::from_millis(2500), SettleFor::Scroll).await;
+     }
+     if trace {
+       eprintln!(
+@@ -452,6 +543,9 @@ impl BrowserPool {
+     if !wait_for.is_zero() {
+       tokio::time::sleep(wait_for).await;
+     }
++    if check_shell && (unresolved_js_shell || scrolled || !wait_for.is_zero()) {
++      unresolved_js_shell = rendered_shell_state(page, false).await == ShellState::Shell;
++    }
+ 
+     let final_url = page
+       .url()
+@@ -489,6 +583,7 @@ impl BrowserPool {
+       final_url,
+       status,
+       screenshot_png,
++      unresolved_js_shell,
+     })
+   }
+ 
+@@ -503,29 +598,77 @@ impl BrowserPool {
+   }
+ }
+ 
+-/// Wait until the page has really finished: the document is complete, the
+-/// network is idle, no fetch or XHR is in flight, and neither the DOM nor the
+-/// text has changed for about half a second. A page with no text yet gets up
+-/// to three seconds to produce some.
++enum SettleFor {
++  Page,
++  Shell,
++  Scroll,
++}
++
++fn shell_settle_budget(
++  elapsed: Duration,
++  remaining: Duration,
++  wait_for: Duration,
++  scroll: bool,
++) -> Duration {
++  // Reserve time for the requested wait, opt-in scrolling and collecting the
++  // result. Keep the extra observation within the original render timeout.
++  let scroll_budget = if scroll {
++    Duration::from_millis(3200)
++  } else {
++    Duration::ZERO
++  };
++  let reserved = wait_for + scroll_budget + Duration::from_millis(750);
++  Duration::from_secs(12)
++    .saturating_sub(elapsed + wait_for)
++    .min(remaining.saturating_sub(reserved))
++}
++
++#[derive(PartialEq, Eq)]
++enum ShellState {
++  Shell,
++  Content,
++  Unknown,
++}
++
++async fn rendered_shell_state(page: &chromiumoxide::Page, observe: bool) -> ShellState {
++  let state = page
++    .evaluate(format!("{RENDERED_JS_SHELL_PROBE}({observe})"))
++    .await
++    .ok()
++    .and_then(|value| value.into_value::<String>().ok());
++  match state.as_deref() {
++    Some("shell") => ShellState::Shell,
++    Some("content") => ShellState::Content,
++    _ => ShellState::Unknown,
++  }
++}
++
++/// Wait for the document, network and text to settle. The initial pass gives
++/// a page with little text up to three seconds to produce more. For a known
++/// JavaScript shell, quiet only counts once the shell has resolved.
+ async fn settle(
+   page: &chromiumoxide::Page,
+   watch: &NetWatch,
+   budget: Duration,
+-  wait_for_text: bool,
+-) {
++  settling: SettleFor,
++) -> bool {
+   let started = Instant::now();
+-  let empty_budget = if wait_for_text {
++  let empty_budget = if matches!(settling, SettleFor::Page) {
+     Duration::from_secs(3).min(budget)
+   } else {
+     Duration::ZERO
+   };
+   let probe = "(() => document.readyState + ':' + (window.__fcPending || 0) + ':' + (document.body ? document.body.innerText.length : 0) + ':' + Math.round(performance.now() - (window.__fcLastMut || 0)))()";
++  let observe_shell = matches!(settling, SettleFor::Shell);
+   let mut last_text = usize::MAX;
+   let mut stable = 0u8;
++  let mut last_had_content = false;
+   while started.elapsed() < budget {
+-    let now = match page.evaluate(probe).await {
+-      Ok(v) => v.into_value::<String>().unwrap_or_default(),
+-      Err(_) => String::new(),
++    let remaining = budget.saturating_sub(started.elapsed());
++    let now = match tokio::time::timeout(remaining, page.evaluate(probe)).await {
++      Ok(Ok(v)) => v.into_value::<String>().unwrap_or_default(),
++      Ok(Err(_)) => String::new(),
++      Err(_) => break,
+     };
+     let mut parts = now.split(':');
+     let complete = parts.next() == Some("complete");
+@@ -539,18 +682,40 @@ async fn settle(
+         watch.idle()
+       );
+     }
+-    if complete && pending == 0 && watch.idle() && dom_quiet_ms >= 300 && text_len == last_text {
+-      stable += 1;
+-      let has_text = text_len >= 50;
+-      if stable >= 2 && (has_text || started.elapsed() >= empty_budget) {
+-        return;
++    // Once a shell is known, a stable DOM with real content is sufficient.
++    // Continuous background traffic need not keep that document waiting.
++    let quiet = if observe_shell {
++      dom_quiet_ms >= 500
++    } else {
++      dom_quiet_ms >= 300 && pending == 0 && watch.idle()
++    };
++    if complete && quiet && text_len == last_text {
++      stable = stable.saturating_add(1);
++      if stable >= 2 && (text_len >= 50 || started.elapsed() >= empty_budget) {
++        if !observe_shell {
++          return true;
++        }
++        let remaining = budget.saturating_sub(started.elapsed());
++        match tokio::time::timeout(remaining, rendered_shell_state(page, true)).await {
++          Ok(state) => {
++            let has_content = state == ShellState::Content;
++            if has_content && last_had_content {
++              return true;
++            }
++            last_had_content = has_content;
++          }
++          Err(_) => break,
++        }
+       }
+     } else {
+       stable = 0;
++      last_had_content = false;
+     }
+     last_text = text_len;
+-    tokio::time::sleep(Duration::from_millis(100)).await;
++    let remaining = budget.saturating_sub(started.elapsed());
++    tokio::time::sleep(Duration::from_millis(100).min(remaining)).await;
+   }
++  false
+ }
+ 
+ /// True when a request started or finished, or the DOM changed, after `since`.
+@@ -838,6 +1003,27 @@ mod tests {
+     assert!(meta_refresh_target("<html><body>plain</body></html>", &base).is_none());
+   }
+ 
++  #[test]
++  fn shell_observation_uses_only_the_available_render_time() {
++    let seconds = Duration::from_secs;
++    assert_eq!(
++      shell_settle_budget(seconds(1), seconds(29), Duration::ZERO, false),
++      seconds(11)
++    );
++    assert_eq!(
++      shell_settle_budget(seconds(1), seconds(29), seconds(11), false),
++      Duration::ZERO
++    );
++    assert_eq!(
++      shell_settle_budget(seconds(1), seconds(8), seconds(2), true),
++      Duration::from_millis(2050)
++    );
++    assert_eq!(
++      shell_settle_budget(seconds(13), seconds(20), Duration::ZERO, false),
++      Duration::ZERO
++    );
++  }
++
+   #[test]
+   fn shell_detection() {
+     let shell =
+diff --git a/apps/local/src/scrape.rs b/apps/local/src/scrape.rs
+index 6a202639f..e9f879df5 100644
+--- a/apps/local/src/scrape.rs
++++ b/apps/local/src/scrape.rs
+@@ -174,6 +174,16 @@ pub fn add_warning(data: &mut Map<String, Value>, text: impl Into<String>) {
+   data.insert("warning".into(), Value::String(joined));
+ }
+ 
++const UNRESOLVED_JS_SHELL: &str = "renderedJsShellUnresolved";
++
++fn mark_unresolved_js_shell(data: &mut Map<String, Value>, metadata: &mut Map<String, Value>) {
++  metadata.insert(UNRESOLVED_JS_SHELL.into(), Value::Bool(true));
++  add_warning(
++    data,
++    "This page builds its content with JavaScript, so this result is probably incomplete. The local Chrome loaded the page but its main content did not finish rendering.",
++  );
++}
++
+ /// What to say when a page needs JavaScript and was not rendered, so a
+ /// near-empty result is not mistaken for the whole page. `None` when the
+ /// browser was turned off on purpose or did its job.
+@@ -189,7 +199,7 @@ fn browser_warning(mode: BrowserMode, has_browser: bool, render: &Render) -> Opt
+     (true, Render::Failed(error)) => {
+       Some(format!("{lead} The local Chrome could not render it. {error}"))
+     }
+-    (true, Render::Rejected) => Some(format!(
++    (true, Render::Rejected { .. }) => Some(format!(
+       "{lead} The local Chrome loaded it but came back with less text than the plain fetch, as a consent wall or a half-loaded page does, so the plain fetch was kept."
+     )),
+     (true, Render::NotNeeded) => None,
+@@ -203,7 +213,7 @@ enum Render {
+   /// It could not load the page.
+   Failed(String),
+   /// It loaded the page, and what it got was worse than the plain fetch.
+-  Rejected,
++  Rejected { unresolved_js_shell: bool },
+ }
+ 
+ fn looks_like_html(mime: Option<&str>, body: &[u8]) -> bool {
+@@ -381,12 +391,12 @@ impl Engine {
+             {
+               Ok(mut doc) => {
+                 if !unsupported.is_empty() {
+-                  doc.insert(
+-                    "warning".into(),
+-                    Value::String(format!(
++                  add_warning(
++                    &mut doc,
++                    format!(
+                       "These formats are not produced by the local engine and were skipped: {}.",
+                       unsupported.join(", ")
+-                    )),
++                    ),
+                   );
+                 }
+                 return Ok(Value::Object(doc));
+@@ -476,7 +486,7 @@ impl Engine {
+             .render_with_markdown(&parsed, opts, &formats, wait_for, timeout, false)
+             .await
+           {
+-            Ok((doc, rendered_md))
++            Ok((doc, rendered_md, _))
+               if !crate::cloud::looks_like_bot_check(&rendered_md)
+                 && visible_chars(&rendered_md) > visible_chars(&markdown).max(200) =>
+             {
+@@ -491,13 +501,15 @@ impl Engine {
+             .render_with_markdown(&parsed, opts, &formats, wait_for, timeout, false)
+             .await
+           {
+-            Ok((doc, rendered_md))
++            Ok((doc, rendered_md, _))
+               if nav_only || visible_chars(&rendered_md) * 10 >= visible_chars(&markdown) * 8 =>
+             {
+               Some(doc)
+             }
+-            Ok(_) => {
+-              render = Render::Rejected;
++            Ok((_, _, unresolved_js_shell)) => {
++              render = Render::Rejected {
++                unresolved_js_shell,
++              };
+               None
+             }
+             Err(e) => {
+@@ -526,6 +538,14 @@ impl Engine {
+               fetched.content_type.as_deref(),
+               "local-fetch",
+             );
++            if matches!(
++              render,
++              Render::Rejected {
++                unresolved_js_shell: true
++              }
++            ) {
++              mark_unresolved_js_shell(&mut data, &mut metadata);
++            }
+             data.insert("metadata".into(), Value::Object(metadata));
+             data
+           }
+@@ -592,7 +612,7 @@ impl Engine {
+     self
+       .render_with_markdown(requested, opts, formats, wait_for, timeout, screenshot)
+       .await
+-      .map(|(data, _)| data)
++      .map(|(data, _, _)| data)
+   }
+ 
+   /// `render_document`, plus the page's markdown even when markdown was not
+@@ -605,7 +625,7 @@ impl Engine {
+     wait_for: Duration,
+     timeout: Duration,
+     screenshot: bool,
+-  ) -> Result<(Map<String, Value>, String), ScrapeError> {
++  ) -> Result<(Map<String, Value>, String, bool), ScrapeError> {
+     let browser = self
+       .browser
+       .as_ref()
+@@ -645,8 +665,11 @@ impl Engine {
+       Some("text/html"),
+       "local-browser",
+     );
++    if rendered.unresolved_js_shell {
++      mark_unresolved_js_shell(&mut data, &mut metadata);
++    }
+     data.insert("metadata".into(), Value::Object(metadata));
+-    Ok((data, markdown))
++    Ok((data, markdown, rendered.unresolved_js_shell))
+   }
+ 
+   /// Turn one HTML document into the requested formats. Also returns the
+@@ -996,6 +1019,8 @@ fn finish_metadata(
+   content_type: Option<&str>,
+   engine: &str,
+ ) {
++  // HTML metadata can contain arbitrary names. Reserve this field for the engine.
++  metadata.remove(UNRESOLVED_JS_SHELL);
+   metadata.insert("sourceURL".into(), Value::String(requested.to_string()));
+   metadata.insert("url".into(), Value::String(final_url.to_string()));
+   metadata.insert("statusCode".into(), json!(status));
+@@ -1146,13 +1171,36 @@ mod tests {
+       "{failed}"
+     );
+     // A render that was thrown away leaves the JavaScript shell, so it warns too.
+-    let rejected = browser_warning(BrowserMode::Auto, true, &Render::Rejected).unwrap();
++    let rejected = browser_warning(
++      BrowserMode::Auto,
++      true,
++      &Render::Rejected {
++        unresolved_js_shell: false,
++      },
++    )
++    .unwrap();
+     assert!(rejected.contains("plain fetch was kept"), "{rejected}");
+     // Rendered fine, or turned off on purpose: nothing to say.
+     assert!(browser_warning(BrowserMode::Auto, true, &Render::NotNeeded).is_none());
+     assert!(browser_warning(BrowserMode::Never, false, &Render::NotNeeded).is_none());
+   }
+ 
++  #[test]
++  fn unresolved_shell_metadata_is_reserved_for_the_renderer() {
++    let url = Url::parse("https://example.com/").unwrap();
++    let mut data = Map::new();
++    let mut metadata = Map::from_iter([(UNRESOLVED_JS_SHELL.into(), json!("true"))]);
++    finish_metadata(&mut metadata, &url, url.as_str(), 200, None, "local-fetch");
++    assert!(!metadata.contains_key(UNRESOLVED_JS_SHELL));
++
++    add_warning(&mut data, "Earlier warning.");
++    mark_unresolved_js_shell(&mut data, &mut metadata);
++    assert_eq!(metadata[UNRESOLVED_JS_SHELL], true);
++    let warning = data["warning"].as_str().unwrap();
++    assert!(warning.starts_with("Earlier warning. "));
++    assert!(warning.contains("main content did not finish rendering"));
++  }
++
+   #[test]
+   fn warnings_add_up() {
+     let mut data = Map::new();

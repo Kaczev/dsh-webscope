@@ -149,20 +149,27 @@ function request(url, { signal, maxBytes, agent = false }) {
   })
 }
 
+export function publicTarget(input) {
+  const url = new URL(normalizeUrl(input))
+  const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  const restricted = /(?:^|\.)(?:localhost|local|internal|home\.arpa|onion)$/i.test(host)
+  if (isIP(host) ? !publicAddress(host) : !host.includes('.') || restricted) throw blocked()
+  return url
+}
+
 export async function readPublic(input, { signal, maxBytes = 2_000_000, allowUrl = () => true, proxyUrl = '', resolve = lookup } = {}, get = request) {
   const proxy = parseProxy(proxyUrl)
   const route = proxy && get === request ? (url, options) => proxyRequest(url, options, proxy, resolve) : get
-  let url = new URL(normalizeUrl(input))
+  let target = input
   for (let redirects = 0; redirects <= 5; redirects++) {
     signal?.throwIfAborted()
-    const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '')
-    const restricted = /(?:^|\.)(?:localhost|local|internal|home\.arpa|onion)$/i.test(host)
-    if (!allowUrl(url) || (isIP(host) ? !publicAddress(host) : !host.includes('.') || restricted)) throw blocked()
+    const url = publicTarget(target)
+    if (!allowUrl(url)) throw blocked()
     const result = await route(url, { signal, maxBytes })
     if (![301, 302, 303, 307, 308].includes(result.statusCode) || !result.headers.location) {
       return { ...result, url: url.href }
     }
-    url = new URL(normalizeUrl(new URL(result.headers.location, url).href))
+    target = new URL(result.headers.location, url).href
   }
   throw new Error('Webscope exceeded its redirect limit.')
 }

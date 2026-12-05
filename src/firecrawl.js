@@ -14,6 +14,12 @@ const MAX_CONTENT_LENGTH = 60_000
 const SCRAPE_TIMEOUT_MS = 23_000
 const PROCESS_TIMEOUT_MS = 28_000
 const GRACE_MS = 500
+const LOCAL_ENGINES = new Set(['local-fetch', 'local-browser', 'local-pdf', 'local-document'])
+const unresolvedPages = new WeakSet()
+
+export function hasUnresolvedJsShell(page) {
+  return unresolvedPages.has(page)
+}
 
 const DIRECT_ENV = Object.freeze({
   FIRECRAWL_CLOUD: 'off',
@@ -74,7 +80,7 @@ function clip(text, maximum = MAX_CONTENT_LENGTH) {
   }
 }
 
-function parseResult(stdout, exitCode, browserMode, format, withLinks, proxyUrl) {
+function parseResult(stdout, exitCode, { browserMode, format, withLinks, proxyUrl, logger, elapsedMs }) {
   if (stdout?.lossy) throw new Error('Firecrawl Local output exceeded the capture limit.')
   if (!stdout?.text) throw new Error('Firecrawl Local returned no result.')
 
@@ -93,12 +99,17 @@ function parseResult(stdout, exitCode, browserMode, format, withLinks, proxyUrl)
     || !Number.isInteger(data.metadata?.statusCode) || data.metadata.statusCode < 100 || data.metadata.statusCode > 599) {
     throw new Error('Firecrawl Local returned an unexpected result.')
   }
-  const { statusCode } = data.metadata
+  const { statusCode, engine, renderedJsShellUnresolved } = data.metadata
+  const unresolved = renderedJsShellUnresolved === true
+  if (LOCAL_ENGINES.has(engine)) {
+    logger?.info('Firecrawl Local scrape %o', { engine, browserMode, statusCode, elapsedMs, renderedJsShellUnresolved: unresolved })
+  }
   if (data.blocked === true) throw new Error(`The site did not serve the page to Firecrawl Local (HTTP ${statusCode}).`)
-  if (browserMode === 'always' && data.metadata.engine !== 'local-browser') {
+  if (browserMode === 'always' && engine !== 'local-browser') {
     throw new Error('Firecrawl Local could not render the page with a Chromium browser.')
   }
   const url = normalizeUrl(data.metadata.url)
+  const incomplete = Boolean(data.warning) || unresolved
   if (format === 'links') {
     if (!Array.isArray(data.links) || data.links.some(link => typeof link !== 'string')) {
       throw new Error('Firecrawl Local returned an unexpected links result.')
@@ -110,12 +121,13 @@ function parseResult(stdout, exitCode, browserMode, format, withLinks, proxyUrl)
       links.push(link)
       length += link.length + 1
     }
-    return { url, statusCode, links, truncated: links.length !== data.links.length, incomplete: Boolean(data.warning) }
+    return { url, statusCode, links, truncated: links.length !== data.links.length, incomplete }
   }
   const field = format
   if (typeof data[field] !== 'string') throw new Error('Firecrawl Local returned an unexpected result.')
   const { value, truncated } = format === 'markdown' ? clip(data[field], MAX_MARKDOWN_LENGTH) : clip(data[field])
-  const result = { url, statusCode, [field]: value, truncated, incomplete: Boolean(data.warning) }
+  const result = { url, statusCode, [field]: value, truncated, incomplete }
+  if (unresolved && format === 'markdown' && !withLinks) unresolvedPages.add(result)
   if (!withLinks) return result
   if (!Array.isArray(data.links) || data.links.some(link => typeof link !== 'string')) {
     throw new Error('Firecrawl Local returned an unexpected links result.')
@@ -130,7 +142,7 @@ function parseResult(stdout, exitCode, browserMode, format, withLinks, proxyUrl)
   return { ...result, links }
 }
 
-async function scrape(subprocess, input, signals, { browserMode = 'auto', browserPath = '', proxyUrl } = {}, options = {}) {
+async function scrape(subprocess, input, signals, { browserMode = 'auto', browserPath = '', proxyUrl, logger } = {}, options = {}) {
   const url = normalizeUrl(input)
   const format = options.format === '' ? 'markdown' : options.format ?? 'markdown'
   const fullPage = options.fullPage ?? false
@@ -140,6 +152,7 @@ async function scrape(subprocess, input, signals, { browserMode = 'auto', browse
   const signal = AbortSignal.any([...signals, deadline])
   signal.throwIfAborted()
   const env = getBrowserEnv(browserMode, browserPath, proxyUrl)
+  const startedAt = performance.now()
 
   let handle
   let exitCode
@@ -166,7 +179,10 @@ async function scrape(subprocess, input, signals, { browserMode = 'auto', browse
   }
   for (const caller of signals) caller.throwIfAborted()
   if (deadline.aborted) throw new Error('Firecrawl Local timed out.')
-  return parseResult(handle.collected.stdout?.readFrom(0), exitCode, browserMode, format, Boolean(options.withLinks), proxyUrl)
+  return parseResult(handle.collected.stdout?.readFrom(0), exitCode, {
+    browserMode, format, withLinks: Boolean(options.withLinks), proxyUrl, logger,
+    elapsedMs: Math.round(performance.now() - startedAt),
+  })
 }
 
 export function scrapePage(subprocess, url, signals, browserOptions, options) {
