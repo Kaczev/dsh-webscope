@@ -1,6 +1,6 @@
 {
   "name": "dsh-webscope",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Search the web, read public pages, crawl sites, and discover URLs in DeepSeek Harness",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -36,7 +36,7 @@
     "x64"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.1"
+    "dsh": ">=0.3.0-rc.1"
   },
   "scripts": {
     "test": "node --test",
