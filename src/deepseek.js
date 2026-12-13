@@ -27,7 +27,7 @@ async function loadHostPackage() {
   return import(pathToFileURL(requireFromHost.resolve(PACKAGE)).href)
 }
 
-function captureProviders(plugin, config, host, operation) {
+function captureProviders(plugin, config, host, operation, getAuth = () => host.deepseekAuth) {
   const providers = {}
   const current = { ...config }
   for (const kind of Object.keys(KEY_REFS)) {
@@ -40,6 +40,11 @@ function captureProviders(plugin, config, host, operation) {
   plugin.apply({
     get: key => key === 'credentials' && operation.getStore()
       ? operation.getStore().credentials : host.get(key),
+    get deepseekAuth() {
+      const auth = getAuth()
+      if (!auth) throw new Error('Enable the DeepSeek authentication service (deepseekAuth) in DeepSeek Harness.')
+      return auth
+    },
     web: {
       registerSearchProvider: provider => { providers.search = provider; return () => {} },
       registerFetchProvider: provider => { providers.fetch = provider; return () => {} },
@@ -48,20 +53,22 @@ function captureProviders(plugin, config, host, operation) {
   return providers
 }
 
-export function createDeepSeekBackend(ctx) {
+export function createDeepSeekBackend(ctx, loadPackage = loadHostPackage) {
   // One provider pair per effective config keeps its pacing across operations and override modes.
   const operation = new AsyncLocalStorage()
   const mountedProviders = new WeakMap()
   let hostPackage
   let standaloneProviders
-  const load = () => hostPackage ??= loadHostPackage().catch(error => {
+  const load = () => hostPackage ??= loadPackage().catch(error => {
     hostPackage = undefined
     throw error
   })
 
   async function providersFor(entry) {
     if (!entry) {
-      standaloneProviders ??= load().then(plugin => captureProviders(plugin, plugin.Config({}), ctx, operation))
+      // Only the mounted provider declares deepseekAuth in its Cordis inject list.
+      standaloneProviders ??= load().then(plugin =>
+        captureProviders(plugin, plugin.Config({}), ctx, operation, () => ctx.get('deepseekAuth')))
         .catch(error => {
           standaloneProviders = undefined
           throw error

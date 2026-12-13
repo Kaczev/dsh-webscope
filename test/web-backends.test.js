@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createDeepSeekBackend } from '../src/deepseek.js'
 import { scrapePage } from '../src/firecrawl.js'
 import { createWebBackends } from '../src/web-backends.js'
 import { runWebApi } from '../src/web-api.js'
@@ -102,26 +103,41 @@ test('custom Messages extracts the fetched document and keeps Firecrawl for othe
   assert.equal(fetch.mock.callCount(), 1)
 })
 
-test('Default routing uses local Markdown and falls back to the official DeepSeek capability only when needed', async () => {
+test('Auto routing passes DeepSeek auth to the official search and fetch providers', async () => {
   const calls = []
+  const authCalls = []
   let localStatus = 200
   let deepseekMarkdown = '# DeepSeek page'
+  const deepseekAuth = {
+    candidates(request) {
+      authCalls.push(['candidates', request])
+      return [{ operation: request.operation }]
+    },
+    routeKind(route) {
+      authCalls.push(['routeKind', route])
+      return route.operation
+    },
+  }
   const host = { get: service => service === 'agents' ? {
     currentInitiator: () => ({ id: 'parent' }),
     withInitiator: (agent, run) => {
       assert.equal(agent, exec.agent)
       return run()
     },
-  } : undefined }
+  } : undefined, deepseekAuth }
   const entry = {
     id: 'include:web-deepseek-api', options: { name: '@deepseek-ai/dsh-web-deepseek-api' },
     fiber: { state: 2, effectiveConfig: {}, ctx: host },
-    moduleNamespace: { apply({ web }) {
-      web.registerSearchProvider({ available: () => true, search: async () => {
+    moduleNamespace: { apply(ctx) {
+      const available = operation => {
+        const [route] = ctx.deepseekAuth.candidates({ operation })
+        return ctx.deepseekAuth.routeKind(route) === operation
+      }
+      ctx.web.registerSearchProvider({ available: () => available('search'), search: async () => {
         calls.push('deepseek search')
         return { sources: [source] }
       } })
-      web.registerFetchProvider({ available: () => true, fetch: async () => {
+      ctx.web.registerFetchProvider({ available: () => available('fetch'), fetch: async () => {
         calls.push('deepseek fetch')
         return { url: pageUrl, body: { content: deepseekMarkdown } }
       } })
@@ -139,6 +155,10 @@ test('Default routing uses local Markdown and falls back to the official DeepSee
   assert.equal((await api.fetch({ url: pageUrl }, exec, signal)).markdown, '# DeepSeek page')
   assert.deepEqual((await api.search('public query', exec, signal)).sources, [source])
   assert.deepEqual(calls, ['local fetch', 'local fetch', 'deepseek fetch', 'deepseek search'])
+  assert.deepEqual(authCalls, [
+    ['candidates', { operation: 'fetch' }], ['routeKind', { operation: 'fetch' }],
+    ['candidates', { operation: 'search' }], ['routeKind', { operation: 'search' }],
+  ])
 
   deepseekMarkdown = '  '
   await assert.rejects(api.fetch({ url: pageUrl }, exec, signal), /Firecrawl Local:[\s\S]*Selected API:[\s\S]*DeepSeek API:.*no page content/)
@@ -148,6 +168,41 @@ test('Default routing uses local Markdown and falls back to the official DeepSee
   assert.equal((await configured.fetch({ url: pageUrl }, exec, signal)).statusCode, 403)
   await assert.rejects(configured.search('public query', exec, signal), /no active configuration for Selected API/)
   assert.deepEqual(calls, ['local fetch'])
+})
+
+test('standalone DeepSeek providers use optional host auth and separate Webscope keys', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', assert.fail)
+  const services = { credentials: { describe: async () => ({ configured: true }) } }
+  const ctx = {
+    get: key => services[key],
+    get deepseekAuth() { assert.fail('Cordis only allows direct access on an injected context') },
+  }
+  const load = t.mock.fn(async () => ({
+    Config: () => ({}),
+    apply(ctx, config) {
+      const available = kind => ctx.deepseekAuth.candidates({
+        destination: { url: `${config[`${kind}BaseURL`].get()}/${kind}` },
+        connections: { 'api-key': { reference: config[`${kind}ApiKeyEnv`].get() } },
+      }).length > 0
+      ctx.web.registerSearchProvider({ available: () => available('search'), search: async () => ({ sources: [source] }) })
+      ctx.web.registerFetchProvider({ available: () => available('fetch'), fetch: async () => ({ url: pageUrl, body: { content: '# Page' } }) })
+    },
+  }))
+  const run = createDeepSeekBackend(ctx, load)
+  await assert.rejects(run('search', 'query', exec, signal), /DeepSeek authentication service/)
+  const calls = []
+  services.deepseekAuth = { candidates({ destination, connections }) {
+    calls.push([destination.url, connections['api-key'].reference])
+    return [{ kind: 'api-key' }]
+  } }
+  assert.deepEqual((await run('search', 'query', exec, signal)).sources, [source])
+  assert.equal((await run('fetch', pageUrl, exec, signal)).markdown, '# Page')
+  assert.deepEqual(calls, [
+    ['https://api.deepseek.com/v1/tools/search', 'WEBSCOPE_SEARCH_DEEPSEEK_API_KEY'],
+    ['https://api.deepseek.com/v1/tools/fetch', 'WEBSCOPE_FETCH_DEEPSEEK_API_KEY'],
+  ])
+  assert.equal(load.mock.callCount(), 1)
+  assert.equal(fetch.mock.callCount(), 0)
 })
 
 test('falls back on a confirmed rendered shell and keeps the local partial page if remote routes fail', async () => {
