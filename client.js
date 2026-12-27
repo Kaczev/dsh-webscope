@@ -594,8 +594,12 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // DSH 0.3 needs dotted keys; 0.4 also accepts them on unversioned builds.
+    const version = window.__DSH_BOOT__?.release?.version
+    const legacy = !version || /^v?0\.3\./.test(version)
+    const services = legacy ? ['remote.credentials', 'remote.settings'] : ['remote:credentials', 'remote:settings']
     return {
-      inject: ['slots', 'locale', 'configForms', 'remote', 'remote.credentials', 'remote.settings'],
+      inject: ['slots', 'locale', 'configForms', 'remote', ...services],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(locale, copy), 'Webscope settings locale')
         const config = ctx.configForms.get(namespace)

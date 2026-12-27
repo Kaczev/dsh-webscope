@@ -44,11 +44,13 @@ function boot(initial = [other]) {
     },
   }
   // Apply the dynamic Client plugin with Service doubles, without rendering a page.
-  runInNewContext(client, { window: { __ModuleLoader__: {
+  runInNewContext(client, { window: { __DSH_BOOT__: { release: { version: '0.4.0-rc.1' } }, __ModuleLoader__: {
     load({ factory }) {
       plugin = factory(() => ({ createElement: (_component, props) => props }))
     },
   } } })
+  assert.ok(plugin.inject.includes('remote:credentials'))
+  assert.ok(plugin.inject.includes('remote:settings'))
   plugin.apply({
     effect: start => disposers.push(start()),
     locale: { register() {} },

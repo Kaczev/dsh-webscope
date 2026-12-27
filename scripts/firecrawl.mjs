@@ -8,7 +8,7 @@ const provenance = Object.freeze({
   name: 'firecrawl-local',
   version: '0.1.1',
   repository: 'https://github.com/firecrawl/firecrawl',
-  commit: 'cb8e1c09106eaa600dafad67806fbde5e0a708a8',
+  commit: 'f9f78beab42ab2d645514b072b978137822a5146',
   crate: 'apps/local',
   target: 'x86_64-pc-windows-msvc',
   rustc: '1.100.0',
@@ -18,7 +18,7 @@ const provenance = Object.freeze({
     { path: 'scripts/firecrawl-proxy.patch', sha256: 'c5c64eb9ae76cf48d77ae237f9c6d8b314314d8246e20d4e4d2084c18cacb770' },
     { path: 'scripts/firecrawl-rendering.patch', sha256: 'c6b64a7e060169d6bde03cbeca6909a5e9b06642471c884b49096cf23b1b6a0b' },
   ],
-  sha256: '2986b9625d08c55791b39a934f2bd493cf5b3b7ba416b5237b84cf2ee6149a49',
+  sha256: '00a6308052c2d83e703d271a9cb5a28f8a640f03f665e6ac4ff6f12ef40b2ebc',
 })
 const metadataPath = fileURLToPath(new URL('../vendor/firecrawl-local-win32-x64.json', import.meta.url))
 const metadata = `${JSON.stringify(provenance, null, 2)}\n`

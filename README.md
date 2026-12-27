@@ -15,7 +15,7 @@ Set crawl controls on the first call. The starting page has depth 0. `maxDepth` 
 
 Map reads the starting page and sitemaps without launching a browser. It checks the public destination on each connection, including redirects and sitemap requests. Discovery reads up to 12 sitemaps and returns up to 500 URLs or 60,000 characters. A partial result is marked `truncated`.
 
-The bundle ships Firecrawl Local for Windows x64 and requires DSH 0.2.2-rc.5 or a later compatible 0.2.x release. Firecrawl Local reads public HTTP(S) pages from the DSH host with Firecrawl Cloud fallback disabled. Webscope returns up to 60,000 UTF-16 code units of Markdown per page and 120,000 per crawl batch.
+The bundle ships Firecrawl Local for Windows x64 and requires DSH 0.3.0-rc.1 or later. Firecrawl Local reads public HTTP(S) pages from the DSH host with Firecrawl Cloud fallback disabled. Webscope returns up to 60,000 UTF-16 code units of Markdown per page and 120,000 per crawl batch.
 
 ## Webscope settings
 
@@ -43,7 +43,7 @@ Firecrawl Local fetches, crawl, and map use the detected route, including Chromi
 
 ## Package a local build
 
-The staged binary uses [Firecrawl Local 0.1.1 at `cb8e1c0`](https://github.com/firecrawl/firecrawl/tree/cb8e1c09106eaa600dafad67806fbde5e0a708a8/apps/local) with the Webscope [proxy](scripts/firecrawl-proxy.patch) and [rendering](scripts/firecrawl-rendering.patch) patches. It was built with Rust 1.100.0 for `x86_64-pc-windows-msvc`. With the MSVC toolchain active, run this from the root of a clean checkout of that Firecrawl commit.
+The staged binary uses [Firecrawl Local 0.1.1 at `f9f78be`](https://github.com/firecrawl/firecrawl/tree/f9f78beab42ab2d645514b072b978137822a5146/apps/local) with the Webscope [proxy](scripts/firecrawl-proxy.patch) and [rendering](scripts/firecrawl-rendering.patch) patches. It was built with Rust 1.100.0 for `x86_64-pc-windows-msvc`. With the MSVC toolchain active, run this from the root of a clean checkout of that Firecrawl commit.
 
 ```powershell
 git apply 'C:\path\to\dsh-webscope\scripts\firecrawl-proxy.patch'

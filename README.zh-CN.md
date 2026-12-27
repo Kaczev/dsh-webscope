@@ -4,7 +4,7 @@
 
 Webscope 为 DeepSeek Harness 提供联网搜索、网页读取、站内爬取和网址发现。
 
-插件包内附 Windows x64 版 Firecrawl Local，需要 DSH `0.2.2-rc.5` 或更新的兼容 `0.2.x` 版本。Firecrawl Local 在 DSH 主机上访问公开 HTTP(S) 页面，Firecrawl Cloud 回退已关闭。
+插件包内附 Windows x64 版 Firecrawl Local，需要 DSH `0.3.0-rc.1` 或更高版本。Firecrawl Local 在 DSH 主机上访问公开 HTTP(S) 页面，Firecrawl Cloud 回退已关闭。
 
 ## 选择工具
 
@@ -51,7 +51,7 @@ Firecrawl Local 抓取、爬取和站点地图发现都走同一条代理路线�
 
 已有 `.tgz` 包时，在 DSH 插件管理器里用它的绝对路径安装。包里已有可执行文件和构建来源记录，安装不需要 Rust 或 Firecrawl 账号。
 
-若要从头重建包内的二进制文件，先检出 [Firecrawl Local 0.1.1 对应的 `cb8e1c0` 提交](https://github.com/firecrawl/firecrawl/tree/cb8e1c09106eaa600dafad67806fbde5e0a708a8/apps/local)。包内版本使用 Rust 1.100.0，目标为 `x86_64-pc-windows-msvc`。启用 MSVC 工具链后，在干净的 Firecrawl 仓库根目录运行：
+若要从头重建包内的二进制文件，先检出 [Firecrawl Local 0.1.1 对应的 `f9f78be` 提交](https://github.com/firecrawl/firecrawl/tree/f9f78beab42ab2d645514b072b978137822a5146/apps/local)。包内版本使用 Rust 1.100.0，目标为 `x86_64-pc-windows-msvc`。启用 MSVC 工具链后，在干净的 Firecrawl 仓库根目录运行：
 
 ```powershell
  git apply 'C:\path\to\dsh-webscope\scripts\firecrawl-proxy.patch'
