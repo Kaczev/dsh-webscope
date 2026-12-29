@@ -37,10 +37,9 @@ export async function resolveSelectedApi(ctx, exec, kind) {
     entry.options.id === settings.settingsNs && entry.options.name === owner && entry.fiber?.state === ACTIVE_FIBER)
   if (!entry) throw new Error('The calling model provider is unsupported by Selected API.')
 
-  const hostRequire = requireFromOwner(entry, owner)
   return owner === PI_OWNER
-    ? resolvePiApi(entry, hostRequire, route, exec)
-    : resolveDeepSeekApi(entry, hostRequire, route, kind, owner === DEEPSEEK_ACCOUNT)
+    ? resolvePiApi(entry, requireFromOwner(entry, owner), route, exec)
+    : resolveDeepSeekApi(entry, route, kind, exec.signal)
 }
 
 function requireFromOwner(entry, owner) {
@@ -73,28 +72,20 @@ function endpointBase(baseURL) {
   return url
 }
 
-async function resolveDeepSeekApi(entry, hostRequire, { model }, kind, usesAccount) {
-  const config = entry.fiber.effectiveConfig
-  const ownerCtx = entry.fiber.ctx
-  const provider = entry.moduleNamespace
-  const { launchEnvironmentOf } = await hostImport(hostRequire, '@deepseek-ai/dsh-launch-environment')
-  const environment = launchEnvironmentOf(ownerCtx)
-  const connection = usesAccount
-    ? provider.resolveAccountOptions(provider.plainAccountOptions(config), environment).protocol
-    : provider.resolveAdapterOptions(provider.plainOptions(config), environment)
-  const base = endpointBase(connection.baseURL)
-  // Only the official Messages route has a known mapping to the standalone tools API.
-  if (base.origin !== DEEPSEEK_ORIGIN || !['/anthropic', '/anthropic/v1'].includes(base.pathname.replace(/\/+$/, ''))) {
-    throw new Error('Selected API requires the official DeepSeek Messages base URL for DeepSeek web tools.')
-  }
+async function resolveDeepSeekApi(entry, { provider, model }, kind, signal) {
+  const auth = entry.fiber.ctx.get('deepseekAuth')
+  const billing = provider === 'deepseek-account' ? 'account' : 'api-key'
+  if (auth?.routeKind(provider) !== billing) throw new Error('The selected DeepSeek route is not connected.')
+  // Pin both origin and billing: selected mode must never switch credentials on its own.
   const endpoint = `${DEEPSEEK_ORIGIN}/v1/tools/${kind}`
-  const auth = await hostImport(hostRequire, '@deepseek-ai/dsh-llm-deepseek')
-  const secret = usesAccount ? await auth.resolveDeepSeekAccountToken(ownerCtx, endpoint)
-    : await auth.resolveDeepSeekApiKey(ownerCtx, connection.apiKeyEnv)
-  if (!secret) throw new Error(usesAccount ? 'Sign in to DeepSeek for the calling model’s account route.'
-    : 'Set the API key configured for the calling DeepSeek model.')
-  const headers = usesAccount ? { 'x-dsh-auth-token': secret } : { authorization: `Bearer ${secret}` }
-  return { protocol: 'deepseek', endpoint, model, headers }
+  const authorization = await auth.authorize({
+    consumer: 'webscope-fetch', accepts: [billing], billing, route: provider, destination: { url: endpoint },
+  }, signal)
+  signal?.throwIfAborted()
+  if (authorization?.kind !== billing || authorization.endpoint !== endpoint) {
+    throw new Error(`Check the selected DeepSeek ${billing} credential and its official API origin.`)
+  }
+  return { protocol: 'deepseek', endpoint, model, headers: authorization.headers, authorization }
 }
 
 export function checkedApiKey(raw, ref, credentials, llm) {
@@ -145,8 +136,9 @@ async function resolvePiApi(entry, hostRequire, { provider, model }, exec) {
     if (!hit?.value) throw new Error('Set the API key configured for the calling model provider.')
     apiKey = checkedApiKey(hit.value, ref, credentialsModule, llm)
   } else {
+    // pi-ai stores records under its plugin scope; recordKeyFor is private to the adapter.
     const stored = credentials && credentialsModule.isCredentialKeySegment(provider)
-      ? await credentials.readRecord(entry.moduleNamespace.recordKeyFor(provider)) : undefined
+      ? await credentials.readRecord(credentialsModule.credentialKey('llm-pi-ai', provider)) : undefined
     if (stored && stored.kind !== 'api-key') throw new Error('Selected API requires a standard API key or API authentication headers for this provider.')
     if (installed) {
       const result = await installed.auth.apiKey.resolve({

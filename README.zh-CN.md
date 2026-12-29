@@ -35,6 +35,8 @@ Webscope 为 DeepSeek Harness 提供联网搜索、网页读取、站内爬取�
 | DeepSeek API | API Key 留空时，沿用 DSH 内置 DeepSeek 网页 API 对应能力的地址及账号或密钥设置。为某个工具填入 Key 后，该工具使用此 Key 调用 DeepSeek 官方地址。 |
 | 自定义 API | 选择 Responses、Anthropic Messages 或兼容 DeepSeek Search/Fetch 的 JSON 协议，填写完整 POST 地址和对应的 Key。Responses 和 Messages 沿用发起调用的会话的模型 ID。 |
 
+**跟随所选 API** 只向 DeepSeek 官方地址发送所选模型对应的账号凭据或 API Key，不在两者之间切换。使用 pi-ai 时，Webscope 读取配置指定的密钥或提供商已保存的 API Key。**自动选择** 模式仍可回退到单独配置的 DeepSeek 网页后端。
+
 Responses 将同一批去重后的查询合并为一次请求，模型内部仍可执行多次搜索。Messages 和 DeepSeek 逐条请求，回退到 DeepSeek 时也是如此。`webscope` 主机日志记录远程请求的后端、耗时和失败类别，不记录查询正文或密钥。
 
 远程 API 读取 Markdown 正文。Responses 抓取要求 API 确认对指定网址完成 `open_page`，并将模型返回的文本标记为模型辅助 Markdown。密钥保存在 DSH 的凭据存储中。每个自定义密钥只用于该工具配置的完整 POST 地址。

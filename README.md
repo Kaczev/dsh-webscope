@@ -29,6 +29,8 @@ Open Webscope in DSH’s plugin manager to choose backends for search and fetch 
 | DeepSeek API | Uses each capability’s own DSH web API configuration, including its endpoint and account or key rules. Enter a key for search or fetch to send that capability’s requests to the official endpoint with that key. |
 | Custom API | Choose Responses, Anthropic Messages, or DeepSeek-compatible Search/Fetch JSON. Enter the complete POST URL and that endpoint’s key. Responses and Messages requests use the calling session’s model ID. |
 
+**Follow selected API** uses the selected DeepSeek account or API key only at the official DeepSeek origin. It does not switch between them. For pi-ai, Webscope uses the configured key reference or the provider’s saved API key. **Auto** can still fall back to the separately configured DeepSeek web backend.
+
 Responses sends all distinct queries in one request. The model may perform multiple hosted searches. Messages and DeepSeek send one request per distinct query, including DeepSeek fallback. The `webscope` Host log records remote attempts, timing and failure categories without query text or credentials.
 
 Remote fetch handles Markdown main content. Responses fetch requires a completed `open_page` action for the URL and labels the model’s returned text as model-assisted Markdown. Webscope stores keys in DSH’s credential store. A custom key belongs to the exact configured POST address for that tool.

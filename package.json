@@ -1,6 +1,6 @@
 {
   "name": "dsh-webscope",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Search the web, read public pages, crawl sites, and discover URLs in DeepSeek Harness",
   "license": "AGPL-3.0-only",
   "repository": {
@@ -39,7 +39,7 @@
     "dsh": ">=0.3.0-rc.1"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test \"test/*.test.js\"",
     "stage:firecrawl": "node scripts/firecrawl.mjs stage",
     "prepack": "node scripts/firecrawl.mjs verify"
   },

@@ -7,7 +7,13 @@ export async function runWebApi(route, kind, input, signal) {
   const { protocol, endpoint, model, headers } = route
   if (protocol === 'deepseek') {
     const body = kind === 'search' ? { query: input, count: 5 } : { url: input }
-    const result = await post(endpoint, headers, body, signal)
+    const { revoked } = route.authorization ?? {}
+    const requestSignal = revoked ? AbortSignal.any([signal, revoked]) : signal
+    const result = await post(endpoint, headers, body, requestSignal, route.authorization).catch(error => {
+      signal.throwIfAborted()
+      if (revoked?.aborted && error.status !== 401) throw new Error('The selected DeepSeek credential was revoked.')
+      throw error
+    })
     if (kind === 'search') {
       if (!Array.isArray(result?.results)) throw new Error('The Search API returned an invalid result.')
       return { sources: result.results.map(source => ({ ...source, publishedAt: source?.date })) }
@@ -43,7 +49,8 @@ export async function runWebApi(route, kind, input, signal) {
   throw new Error('This API protocol has no Webscope adapter.')
 }
 
-async function post(endpoint, headers, body, signal) {
+async function post(endpoint, headers, body, signal, authorization) {
+  signal.throwIfAborted()
   const url = normalizeUrl(endpoint)
   let response
   try {
@@ -57,7 +64,8 @@ async function post(endpoint, headers, body, signal) {
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {})
-    throw new Error(`The web API request failed (HTTP ${response.status}).`)
+    if (response.status === 401) await authorization?.reject?.()
+    throw Object.assign(new Error(`The web API request failed (HTTP ${response.status}).`), { status: response.status })
   }
   try {
     const text = await readBody(response)
