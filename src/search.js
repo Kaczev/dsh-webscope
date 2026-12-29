@@ -31,7 +31,7 @@ export function searchTool(search, signals) {
         ...(content ? { answer: content } : {}),
       }),
     },
-    timeoutMs: 50_000,
+    timeoutMs: 65_000,
     isConcurrencySafe: () => true,
     execute: async ({ queries }, exec) => runQueries(queries, search, exec, signals(exec)),
     presentCall: ({ queries }) => ({ card: 'generic', kind: 'search', title: queries.join(', '), rawInput: queries.join(', ') }),
@@ -48,17 +48,14 @@ async function runQueries(input, search, exec, signals) {
   const queries = [...new Set(input)]
   const batch = new AbortController()
   const signal = AbortSignal.any([...signals, batch.signal])
-  let failure
-  const settled = await Promise.allSettled(queries.map(async query => {
-    try { return await search(query, exec, signal) }
-    catch (error) {
-      failure ??= error
-      batch.abort(failure)
-      throw error
-    }
-  }))
   signal.throwIfAborted()
-  return mergeResults(queries, settled.map(result => result.value))
+  try {
+    const results = await search(queries, exec, signal)
+    signal.throwIfAborted()
+    return mergeResults(queries, results)
+  } finally {
+    batch.abort()
+  }
 }
 
 function modelSource(value) {
@@ -90,7 +87,7 @@ function mergeResults(queries, results) {
     if (typeof content !== 'string' || !content.trim()) return []
     const text = clipText(content.trim(), 2400)
     if (text.length < content.trim().length) truncated = true
-    return [queries.length === 1 ? text : `### ${clipText(queries[index], 200)}\n\n${text}`]
+    return [results.length === 1 ? text : `### ${clipText(queries[index], 200)}\n\n${text}`]
   }).join('\n\n')
   return { ...(answer ? { content: answer } : {}), sources, truncated }
 }

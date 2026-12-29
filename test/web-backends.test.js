@@ -5,6 +5,7 @@ import { scrapePage } from '../src/firecrawl.js'
 import { createWebBackends } from '../src/web-backends.js'
 import { runWebApi } from '../src/web-api.js'
 import { searchTool } from '../src/search.js'
+import { checkedApiKey } from '../src/selected-api.js'
 
 const pageUrl = 'https://example.com/article'
 const apiUrl = 'https://api.example.com/custom/v1'
@@ -50,12 +51,12 @@ test('custom Responses sends the selected model and only the search credential t
   } } : undefined }
   const config = { searchMode: 'custom', searchUrl: `${apiUrl}#fragment` }
   const api = createWebBackends(ctx, config, assert.fail)
-  assert.deepEqual(await api.search('public query', exec, signal), {
+  assert.deepEqual(await api.search(['public query'], exec, signal), [{
     content: 'Search summary', sources: [citation, source], truncated: false,
-  })
+  }])
   assert.deepEqual(requestedRefs, [savedRef])
   config.searchUrl = `${apiUrl}/other`
-  await assert.rejects(api.search('public query', exec, signal), /Set an API key/)
+  await assert.rejects(api.search(['public query'], exec, signal), /Set an API key/)
   assert.notEqual(requestedRefs.at(-1), savedRef)
 })
 
@@ -153,7 +154,7 @@ test('Auto routing passes DeepSeek auth to the official search and fetch provide
   assert.deepEqual(calls, ['local fetch'])
   localStatus = 403
   assert.equal((await api.fetch({ url: pageUrl }, exec, signal)).markdown, '# DeepSeek page')
-  assert.deepEqual((await api.search('public query', exec, signal)).sources, [source])
+  assert.deepEqual((await api.search(['public query'], exec, signal))[0].sources, [source])
   assert.deepEqual(calls, ['local fetch', 'local fetch', 'deepseek fetch', 'deepseek search'])
   assert.deepEqual(authCalls, [
     ['candidates', { operation: 'fetch' }], ['routeKind', { operation: 'fetch' }],
@@ -166,7 +167,7 @@ test('Auto routing passes DeepSeek auth to the official search and fetch provide
   calls.length = 0
   const configured = createWebBackends(ctx, { searchMode: 'selected', fetchMode: 'local' }, localFetch)
   assert.equal((await configured.fetch({ url: pageUrl }, exec, signal)).statusCode, 403)
-  await assert.rejects(configured.search('public query', exec, signal), /no active configuration for Selected API/)
+  await assert.rejects(configured.search(['public query'], exec, signal), /no active configuration for Selected API/)
   assert.deepEqual(calls, ['local fetch'])
 })
 
@@ -256,13 +257,41 @@ test('falls back on a confirmed rendered shell and keeps the local partial page 
   await assert.rejects(api.fetch(args, exec, caller.signal), /Cancelled while fetching remotely/)
 })
 
+test('host key validation prefers the new verdict and fails closed on rejection', () => {
+  const legacy = { assertUsableApiKey: (raw, name, ref) => [raw, name, ref] }
+  const modern = { normalizeApiKey: raw => ({ ok: true, value: raw.trim() }) }
+  assert.equal(checkedApiKey(' key ', 'REF', modern, {}), 'key')
+  assert.throws(() => checkedApiKey('invalid', 'REF', { normalizeApiKey: () => ({ ok: false }) }, legacy), /invalid/)
+  assert.deepEqual(checkedApiKey('key', 'REF', {}, legacy), ['key', 'webscope', 'REF'])
+  assert.throws(() => checkedApiKey('key', 'REF', {}, {}), /validation/)
+})
+
+test('Responses sends one request per deduplicated batch and logs no input or key', async t => {
+  const logs = []
+  const ctx = { logger: () => ({ info: (_, fields) => logs.push(fields) }), get: () => ({ resolve: async () => ({ value: 'test-secret' }) }) }
+  const api = createWebBackends(ctx, { searchMode: 'custom', searchUrl: apiUrl }, assert.fail)
+  const tool = searchTool(api.search, () => [signal])
+  const post = t.mock.method(globalThis, 'fetch', async (_, options) => {
+    assert.deepEqual(JSON.parse(JSON.parse(options.body).input.split('\n').at(-1)), ['first', 'second'])
+    return sse({ type: 'response.completed', response: { output: [
+      { type: 'web_search_call', status: 'completed', action: { type: 'search', sources: [source] } }, outputText('Combined'),
+    ] } })
+  })
+  const result = await tool.execute({ queries: ['first', 'second', 'first'] }, exec)
+  assert.equal(post.mock.callCount(), 1)
+  assert.equal(result.content, 'Combined')
+  assert.deepEqual(result.sources, [source])
+  assert.deepEqual(logs.map(x => [x.protocol, x.count]), [['responses', 2]])
+  assert.doesNotMatch(JSON.stringify(logs), /first|second|test-secret/)
+})
+
 test('search merges query results in rank order and preserves cancellation', async () => {
-  const tool = searchTool(async (query, _exec, activeSignal) => {
+  const tool = searchTool(async (queries, _exec, activeSignal) => queries.map(query => {
     activeSignal.throwIfAborted()
     return { content: `Answer for ${query}`, sources: [
       { url: `https://${query}.example/` }, source, { url: 'javascript:invalid' },
     ] }
-  }, execution => [execution.signal])
+  }), execution => [execution.signal])
   const args = { queries: ['first', 'second', 'first'] }
   const result = await tool.execute(args, { signal })
   assert.deepEqual(result.sources, [{ url: 'https://first.example/' }, { url: 'https://second.example/' }, source])

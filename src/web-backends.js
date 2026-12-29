@@ -18,6 +18,7 @@ export function configValue(config, key, fallback) {
 }
 
 export function createWebBackends(ctx, config, localFetch) {
+  const logger = ctx.logger?.('webscope')
   const deepseek = createDeepSeekBackend(ctx)
   const setting = (key, fallback) => configValue(config, key, fallback)
 
@@ -36,23 +37,56 @@ export function createWebBackends(ctx, config, localFetch) {
     return { protocol, endpoint, model, headers }
   }
 
-  async function remote(mode, kind, input, exec, signal) {
-    const attempt = AbortSignal.any([signal, AbortSignal.timeout(API_TIMEOUT_MS)])
+  async function remote(mode, kind, input, exec, signal, searchRoute) {
+    const attempt = AbortSignal.any([signal, AbortSignal.timeout(searchRoute?.protocol === 'responses' ? 40_000 : API_TIMEOUT_MS)])
     attempt.throwIfAborted()
+    const started = Date.now()
+    let protocol = mode === 'deepseek' ? 'deepseek' : undefined
+    let failure
     try {
       if (mode === 'deepseek') return await deepseek(kind, input, exec, attempt)
-      const route = await (mode === 'custom' ? custom(kind, exec) : resolveSelectedApi(ctx, exec, kind))
+      const route = searchRoute ?? await (mode === 'custom' ? custom(kind, exec) : resolveSelectedApi(ctx, exec, kind))
+      protocol = route.protocol
       return await runWebApi(route, kind, input, attempt)
     } catch (error) {
+      failure = attempt.aborted ? 'aborted' : !protocol ? 'route' : 'request'
       signal.throwIfAborted()
-      if (attempt.aborted) throw new Error('The web API timed out.')
+      if (attempt.aborted) {
+        failure = 'timeout'
+        throw new Error('The web API timed out.')
+      }
+      failure = error?.message?.match(/HTTP \d{3}/)?.[0] ?? failure
       throw error
+    } finally {
+      logger?.info('Webscope remote %o', { kind, mode, protocol, count: Array.isArray(input) ? input.length : 1,
+        failure, elapsedMs: Date.now() - started })
     }
   }
 
   return {
-    search(query, exec, signal) {
-      return choose(setting('searchMode', 'auto'), 'search', signal, mode => remote(mode, 'search', query, exec, signal))
+    async search(queries, exec, signal) {
+      const mode = setting('searchMode', 'auto')
+      const fallback = () => Promise.all(queries.map(query => remote('deepseek', 'search', query, exec, signal)))
+      if (mode === 'deepseek') return fallback()
+      let route
+      let routeError
+      try {
+        route = await (mode === 'custom' ? custom('search', exec) : resolveSelectedApi(ctx, exec, 'search'))
+      } catch (error) {
+        signal.throwIfAborted()
+        logger?.info('Webscope search route failed %o', { mode, failure: 'route', count: queries.length })
+        routeError = error
+      }
+      if (!route || route.protocol === 'responses') {
+        return choose(mode, 'search', signal, async backend => {
+          if (backend === 'deepseek') return fallback()
+          if (!route) throw routeError
+          const input = queries.length === 1 ? queries[0] : queries
+          return [await remote(backend, 'search', input, exec, signal, route)]
+        })
+      }
+      return Promise.all(queries.map(query => choose(mode, 'search', signal, backend =>
+        remote(backend, 'search', query, exec, signal, route))))
     },
     async fetch(args, exec, signal) {
       const format = args.format ?? 'markdown'

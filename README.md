@@ -29,6 +29,8 @@ Open Webscope in DSH’s plugin manager to choose backends for search and fetch 
 | DeepSeek API | Uses each capability’s own DSH web API configuration, including its endpoint and account or key rules. Enter a key for search or fetch to send that capability’s requests to the official endpoint with that key. |
 | Custom API | Choose Responses, Anthropic Messages, or DeepSeek-compatible Search/Fetch JSON. Enter the complete POST URL and that endpoint’s key. Responses and Messages requests use the calling session’s model ID. |
 
+Responses sends all distinct queries in one request. The model may perform multiple hosted searches. Messages and DeepSeek send one request per distinct query, including DeepSeek fallback. The `webscope` Host log records remote attempts, timing and failure categories without query text or credentials.
+
 Remote fetch handles Markdown main content. Responses fetch requires a completed `open_page` action for the URL and labels the model’s returned text as model-assisted Markdown. Webscope stores keys in DSH’s credential store. A custom key belongs to the exact configured POST address for that tool.
 
 Under **Local fetching and built-in tools**, Firecrawl’s **Auto** browser mode starts with the server response and can use Chromium on pages that need rendering. **Always use browser** requires Chromium. **Never use browser** reads the server response. Leave the browser path blank for automatic discovery, or enter the absolute path to a Chromium `.exe` on the DSH host.

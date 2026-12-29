@@ -97,6 +97,17 @@ async function resolveDeepSeekApi(entry, hostRequire, { model }, kind, usesAccou
   return { protocol: 'deepseek', endpoint, model, headers }
 }
 
+export function checkedApiKey(raw, ref, credentials, llm) {
+  if (typeof credentials.normalizeApiKey === 'function') {
+    const result = credentials.normalizeApiKey(raw)
+    if (result.ok) return result.value
+    throw new Error('The calling model provider’s API key is invalid.')
+  }
+  // DSH 0.3 kept validation in the LLM package.
+  if (typeof llm.assertUsableApiKey === 'function') return llm.assertUsableApiKey(raw, 'webscope', ref)
+  throw new Error('The host does not provide API key validation.')
+}
+
 async function resolvePiApi(entry, hostRequire, { provider, model }, exec) {
   const profiles = entry.fiber.effectiveConfig.providers.get()
   const profile = Object.hasOwn(profiles, provider) ? structuredClone(profiles[provider]) : undefined
@@ -132,7 +143,7 @@ async function resolvePiApi(entry, hostRequire, { provider, model }, exec) {
     const ref = credentialsModule.credentialRef(profile.apiKeyEnv)
     const hit = credentials ? await credentials.resolve(ref) : environment.get(ref)
     if (!hit?.value) throw new Error('Set the API key configured for the calling model provider.')
-    apiKey = llm.assertUsableApiKey(hit.value, 'webscope', ref)
+    apiKey = checkedApiKey(hit.value, ref, credentialsModule, llm)
   } else {
     const stored = credentials && credentialsModule.isCredentialKeySegment(provider)
       ? await credentials.readRecord(entry.moduleNamespace.recordKeyFor(provider)) : undefined
